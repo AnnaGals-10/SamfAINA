@@ -28,11 +28,17 @@ export function useServerConfig(boardHost: string, enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
+    let firstBuild: string | null = null;
     const load = () => {
       fetch(`${getHttpBaseUrl(boardHost)}/health`)
         .then((r) => r.json())
-        .then((h: Partial<ServerConfig>) => {
+        .then((h: Partial<ServerConfig> & { app_build?: string }) => {
           if (cancelled) return;
+          // Si a la placa s'ha compilat una versió nova de l'app, recarreguem la pàgina
+          if (h.app_build) {
+            if (firstBuild === null) firstBuild = h.app_build;
+            else if (h.app_build !== firstBuild) window.location.reload();
+          }
           setConfig((prev) => ({
             hls: Boolean(h.hls),
             video_delay_seconds: h.video_delay_seconds ?? prev.video_delay_seconds,

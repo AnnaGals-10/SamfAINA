@@ -240,6 +240,14 @@ async def index() -> FileResponse:
     return FileResponse(FRONTEND_DIR / ("hls.html" if settings.hls_enabled else "classic.html"))
 
 
+def _app_build() -> str:
+    """Identificador de la versió compilada de l'app (el nom amb hash del JS)."""
+    assets = APP_DIST / "assets"
+    if not assets.is_dir():
+        return ""
+    return ",".join(sorted(p.name for p in assets.glob("index-*.js")))
+
+
 @app.get("/icon.svg")
 async def app_icon() -> FileResponse:
     return FileResponse(APP_DIST / "icon.svg")
@@ -288,6 +296,7 @@ async def health() -> dict[str, Any]:
         "sync_offset_seconds": settings.sync_offset_seconds,
         "hls": bool(hls_muxer),
         "hls_pdt_skew": hls_muxer.pdt_skew if hls_muxer else 0.0,
+        "app_build": _app_build(),  # canvia amb cada npm run build: l'app es recarrega sola
         "sync_stats": _sync_stats,
         "use_local_whisper": settings.use_local_whisper,
         "camera": settings.camera_device,
