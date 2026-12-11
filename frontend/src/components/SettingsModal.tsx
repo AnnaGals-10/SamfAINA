@@ -1,6 +1,8 @@
-import { Camera, Cpu, RefreshCw, Volume2, Wifi, X } from "lucide-react";
+import { useState } from "react";
+import { Camera, Cpu, RefreshCw, Users, Volume2, Wifi, X } from "lucide-react";
 import {
   getCameraStreamUrl,
+  getHttpBaseUrl,
   getTranscriptionWebSocketUrl,
 } from "../services/streamService";
 import type {
@@ -25,6 +27,62 @@ const DIALECT_OPTIONS: { value: CatalanDialect; label: string }[] = [
   { value: "valencia", label: "Valencià" },
   { value: "balear", label: "Balear" },
 ];
+
+/** Botó que buida el registre de persones (diarització) del servidor. */
+function ResetSpeakersButton({ boardHost }: { boardHost: string }) {
+  const [state, setState] = useState<"idle" | "busy" | "ok" | "error">("idle");
+
+  const reset = async () => {
+    setState("busy");
+    try {
+      const res = await fetch(`${getHttpBaseUrl(boardHost)}/api/reset-speakers`, {
+        method: "POST",
+      });
+      setState(res.ok ? "ok" : "error");
+    } catch {
+      setState("error");
+    }
+    window.setTimeout(() => setState("idle"), 2500);
+  };
+
+  const label =
+    state === "busy"
+      ? "Reiniciant..."
+      : state === "ok"
+        ? "Fet! Tornem a Persona 1"
+        : state === "error"
+          ? "Error, torna-ho a provar"
+          : "Reiniciar";
+
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.02] border border-white/[0.08] p-3">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <Users className="h-4 w-4 shrink-0 text-[#A1A1AA]" />
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-white">Registre de persones</p>
+          <p className="text-[11px] text-[#71717A]">
+            Oblida les veus i torna a començar per la Persona 1
+          </p>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={reset}
+        disabled={state === "busy"}
+        className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition active:scale-95 ${
+          state === "ok"
+            ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
+            : state === "error"
+              ? "bg-red-500/15 border-red-400/40 text-red-300"
+              : "bg-white/[0.05] border-white/10 text-white/90 hover:bg-white/[0.1]"
+        }`}
+      >
+        <RefreshCw className={`h-3 w-3 ${state === "busy" ? "animate-spin" : ""}`} />
+        <span>{label}</span>
+      </button>
+    </div>
+  );
+}
 
 export function SettingsModal({
   isOpen,
@@ -147,6 +205,9 @@ export function SettingsModal({
               </button>
             )}
           </div>
+
+          {/* Reiniciar persones (diarització) */}
+          {!isMock && <ResetSpeakersButton boardHost={settings.boardHost} />}
 
           {/* Host / IP del backend */}
           <div className="space-y-1.5">
