@@ -1,21 +1,37 @@
-"""Cua asíncrona del pipeline: Àudio -> Whisper (ES) -> SalamandraTA (CA) -> Matxa TTS."""
+"""Cua asíncrona del pipeline: Àudio -> Whisper (ES) -> SalamandraTA (CA) -> Matxa TTS.
+
+- Frases FINALS: es processen EN ORDRE en una cua. Si una frase porta massa
+  estona esperant (>15 s) ja no serveix de subtítol i se salta.
+- Subtítols PARCIALS: mentre es parla, la "foto" de la frase passa per
+  Whisper + traducció i s'envia com a provisional (final=False). Només n'hi ha
+  un en curs alhora i mai si hi ha finals pendents, per no gastar quota.
+- DOBLATGE: per a cada frase final es genera l'àudio amb Matxa només per als
+  accents que tenen triats els mòbils connectats (en paral·lel). Una segona cua
+  manté l'ordre i no frena el reconeixement de la frase següent.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import time
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
-from ai_pipeline.aina_client import AinaClient
+from ai_pipeline.aina_client import AinaClient, RateLimited, describe_error
 from ai_pipeline.audio_vad import AudioChunk
 from ai_pipeline.local_fallback import LocalWhisperFallback
 from config import settings
 
+# Frases que Whisper s'inventa amb soroll o silenci
+HALLUCINATIONS = ("amara.org", "subtítulos realizados", "subtitulado por",
+                  "subtítulos por la comunidad", "gracias por ver el vídeo",
+                  "suscríbete al canal")
+
 
 @dataclass
 class PipelineResult:
-    """Resultat enviat per WebSocket als mòbils connectats (1 missatge per frase)."""
+    """Resultat enviat per WebSocket als mòbils connectats."""
 
     text_es: str
     text_ca: str
@@ -23,6 +39,8 @@ class PipelineResult:
     audio_format: str
     start_ts: float
     end_ts: float
+    phrase_id: int = 0
+    final: bool = True
 
 
 ResultCallback = Callable[[PipelineResult], Awaitable[None]]
@@ -36,79 +54,125 @@ class TranslationPipeline:
         on_result: ResultCallback,
         get_active_accents: Callable[[], set[str]] | None = None,
     ) -> None:
-        self._audio_queue: asyncio.Queue[AudioChunk] = asyncio.Queue(maxsize=8)
+        self._audio_queue: asyncio.Queue[AudioChunk] = asyncio.Queue()
+        self._out_queue: asyncio.Queue[PipelineResult] = asyncio.Queue()
         self._on_result = on_result
         self._get_active_accents = get_active_accents or (lambda: {settings.aina.default_accent})
-        self._running = False
-        self._worker_task: asyncio.Task[None] | None = None
+        self._tasks: list[asyncio.Task[None]] = []
         self._fallback = LocalWhisperFallback()
+        self._client: AinaClient | None = None
+        self._partial_busy = False
+        self._closed: set[int] = set()   # frases ja tancades: no més parcials
 
     async def enqueue_audio(self, chunk: AudioChunk) -> None:
-        """Enfila un fragment d'àudio sense bloquejar la captura."""
-        if self._audio_queue.full():
-            # Descartem el fragment més antic per no acumular latència en directe.
-            _ = self._audio_queue.get_nowait()
-        await self._audio_queue.put(chunk)
+        """Rep un fragment del VAD sense bloquejar la captura."""
+        if not chunk.final:
+            if not self._partial_busy and self._audio_queue.empty():
+                self._partial_busy = True
+                asyncio.create_task(self._partial(chunk))
+            return
+        self._closed.add(chunk.phrase_id)
+        if chunk.wav_bytes:
+            await self._audio_queue.put(chunk)
+            print(f"[mic] frase #{chunk.phrase_id} de {chunk.end_ts - chunk.start_ts:.1f} s "
+                  f"a la cua ({self._audio_queue.qsize()})")
 
     async def start(self) -> None:
-        self._running = True
-        self._worker_task = asyncio.create_task(self._worker())
+        self._client = AinaClient()
+        self._tasks = [asyncio.create_task(self._worker()),
+                       asyncio.create_task(self._out_worker())]
 
     async def stop(self) -> None:
-        self._running = False
-        if self._worker_task:
-            self._worker_task.cancel()
+        for t in self._tasks:
+            t.cancel()
+        for t in self._tasks:
             try:
-                await self._worker_task
+                await t
             except asyncio.CancelledError:
                 pass
+        if self._client:
+            await self._client.close()
 
-    async def _worker(self) -> None:
-        async with AinaClient() as client:
-            while self._running:
-                chunk = await self._audio_queue.get()
-                try:
-                    await self._process_chunk(client, chunk)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"[Pipeline] Error processant fragment: {exc}")
-                finally:
-                    self._audio_queue.task_done()
-
-    async def _process_chunk(self, client: AinaClient, chunk: AudioChunk) -> None:
-        # 1. Transcripció (Aina Whisper o Pla B local)
+    # ---- ASR -------------------------------------------------------------
+    async def _transcribe(self, chunk: AudioChunk, low: bool = False) -> str:
         if settings.use_local_whisper:
-            text_es = await asyncio.to_thread(self._fallback.transcribe, chunk.wav_bytes)
-        else:
-            text_es = await client.transcribe(chunk.wav_bytes, language="es")
+            return await asyncio.to_thread(self._fallback.transcribe, chunk.wav_bytes)
+        text = await self._client.transcribe(chunk.wav_bytes, language="es", low=low)
+        if any(h in text.lower() for h in HALLUCINATIONS):
+            print(f"[asr] descartat: {text!r}")
+            return ""
+        return text
 
-        if not text_es:
-            return
+    # ---- parcials ----------------------------------------------------------
+    async def _partial(self, chunk: AudioChunk) -> None:
+        try:
+            text_es = await self._transcribe(chunk, low=True)
+            if not text_es or chunk.phrase_id in self._closed:
+                return
+            text_ca = await self._client.translate(text_es, "es", "ca", low=True)
+            if not text_ca or chunk.phrase_id in self._closed:  # ja n'hi ha (o n'hi haurà) el final
+                return
+            print(f"[parcial #{chunk.phrase_id}] {text_ca!r} (+{time.time() - chunk.start_ts:.1f} s)")
+            await self._on_result(PipelineResult(
+                text_es=text_es, text_ca=text_ca, audio_by_accent={},
+                audio_format=settings.aina.tts_format, start_ts=chunk.start_ts,
+                end_ts=chunk.end_ts, phrase_id=chunk.phrase_id, final=False))
+        except RateLimited:
+            pass  # sense quota: aquest parcial se salta, el final arribarà igualment
+        except Exception as exc:  # noqa: BLE001
+            print(f"[parcial] error: {describe_error(exc)}")
+        finally:
+            self._partial_busy = False
 
-        # 2. Traducció al català (SalamandraTA)
-        text_ca = await client.translate(text_es, source_lang="es", target_lang="ca")
-        if not text_ca:
-            return
+    # ---- finals: ASR + traducció, en ordre ------------------------------------
+    async def _worker(self) -> None:
+        while True:
+            chunk = await self._audio_queue.get()
+            age = time.time() - chunk.start_ts
+            if age > settings.stale_seconds:  # anem tard: ens posem al dia
+                print(f"[pipe] frase #{chunk.phrase_id} descartada per vella ({age:.0f} s)")
+                continue
+            try:
+                a = time.time()
+                text_es = await self._transcribe(chunk)
+                b = time.time()
+                if not text_es:
+                    continue
+                text_ca = await self._client.translate(text_es, "es", "ca")
+                c = time.time()
+                if not text_ca:
+                    continue
+                print(f"[sub #{chunk.phrase_id}] {text_es!r} -> {text_ca!r} "
+                      f"(asr {b - a:.2f} s, mt {c - b:.2f} s, +{c - chunk.start_ts:.1f} s)")
+                await self._out_queue.put(PipelineResult(
+                    text_es=text_es, text_ca=text_ca, audio_by_accent={},
+                    audio_format=settings.aina.tts_format, start_ts=chunk.start_ts,
+                    end_ts=chunk.end_ts, phrase_id=chunk.phrase_id, final=True))
+            except RateLimited as exc:
+                print(f"[pipe] frase #{chunk.phrase_id} saltada: sense quota ({exc})")
+            except Exception as exc:  # noqa: BLE001 — una frase fallida no atura la resta
+                print(f"[pipe] error #{chunk.phrase_id}: {describe_error(exc)}")
 
-        # 3. Síntesi de veu en paral·lel només per als accents actius als mòbils (Matxa TTS)
-        accents = self._get_active_accents()
-        audio_by_accent: dict[str, str] = {}
+    # ---- doblatge (Matxa) i enviament, en ordre ----------------------------------
+    async def _out_worker(self) -> None:
+        while True:
+            result = await self._out_queue.get()
+            accents = self._get_active_accents() if settings.dubbing else set()
+            if accents:
+                async def _synth(accent: str) -> tuple[str, str | None]:
+                    try:
+                        audio = await self._client.synthesize(result.text_ca, accent=accent)
+                        return accent, base64.b64encode(audio).decode("ascii") if audio else None
+                    except Exception as exc:  # noqa: BLE001 — sense àudio, el subtítol surt igual
+                        print(f"[dub] #{result.phrase_id} {accent}: {describe_error(exc)}")
+                        return accent, None
 
-        if accents:
-            async def _synth(accent: str) -> tuple[str, str | None]:
-                audio_bytes = await client.synthesize(text_ca, accent=accent)
-                audio_b64 = base64.b64encode(audio_bytes).decode("ascii") if audio_bytes else None
-                return accent, audio_b64
-
-            results = await asyncio.gather(*(_synth(accent) for accent in accents))
-            audio_by_accent = {acc: b64 for acc, b64 in results if b64}
-
-        await self._on_result(
-            PipelineResult(
-                text_es=text_es,
-                text_ca=text_ca,
-                audio_by_accent=audio_by_accent,
-                audio_format=settings.aina.tts_format,
-                start_ts=chunk.start_ts,
-                end_ts=chunk.end_ts,
-            )
-        )
+                a = time.time()
+                pairs = await asyncio.gather(*(_synth(acc) for acc in accents))
+                result.audio_by_accent = {acc: b64 for acc, b64 in pairs if b64}
+                print(f"[dub #{result.phrase_id}] {sorted(result.audio_by_accent)} "
+                      f"en {time.time() - a:.2f} s")
+            try:
+                await self._on_result(result)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[pipe] error enviant #{result.phrase_id}: {exc!r}")

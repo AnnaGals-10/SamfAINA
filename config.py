@@ -6,6 +6,7 @@ llegits des del fitxer `.env` (que NO es puja a Git).
 
 from __future__ import annotations
 
+import glob
 import os
 from dataclasses import dataclass
 from dotenv import load_dotenv
@@ -49,15 +50,28 @@ def _get_bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _default_camera() -> str:
+    """Ruta estable de la càmera: /dev/videoN canvia quan es reconnecta el hub."""
+    found = sorted(glob.glob("/dev/v4l/by-id/*-video-index0"))
+    return found[0] if found else "/dev/video0"
+
+
 @dataclass(frozen=True)
 class AinaConfig:
     api_key: str
     base_url: str
     whisper_model: str
     salamandra_model: str
+    fallback_mt_model: str
     matxa_model: str
     tts_format: str
     default_accent: str
+    # Robustesa davant l'API (el directe no pot esperar 60 s)
+    timeout_s: float
+    mt_timeout_s: float
+    # Quota: 60 peticions/min per equip. Els parcials es tallen abans.
+    rate_high: int
+    rate_low: int
 
     def validate(self) -> None:
         if not self.api_key:
@@ -78,28 +92,59 @@ class Settings:
     audio_sample_rate: int
     host: str
     port: int
+    # --- Maquinari de la UNO Q ---
+    camera_device: str
+    video_size: str
+    video_framerate: int
+    mic_device: str
+    # --- VAD i subtítols parcials ---
+    silence_end_ms: int
+    min_rms: int
+    partials: bool
+    partial_every_ms: int
+    stale_seconds: float
+    dubbing: bool
 
 
 settings = Settings(
     aina=AinaConfig(
-        api_key=os.getenv("AINA_API_KEY", ""),
-        base_url=os.getenv(
-            "AINA_BASE_URL",
-            "https://hackathon-api.applied-intelligence.bsc.es/v1",
+        # També accepta els noms del .env antic de la UNO Q (AI_API_KEY, AINA_URL_BASE)
+        api_key=os.getenv("AINA_API_KEY") or os.getenv("AI_API_KEY", ""),
+        base_url=(
+            os.getenv("AINA_BASE_URL")
+            or os.getenv("AINA_URL_BASE")
+            or "https://hackathon-api.applied-intelligence.bsc.es/v1"
         ).rstrip("/"),
         whisper_model=os.getenv("AINA_WHISPER_MODEL", "whisper"),
         salamandra_model=os.getenv("AINA_SALAMANDRA_MODEL", "salamandra-ta-7b"),
+        fallback_mt_model=os.getenv("AINA_FALLBACK_MT_MODEL", "alia-40b"),
         matxa_model=os.getenv("AINA_MATXA_MODEL", "matxa-tts-ca"),
         tts_format=os.getenv("AINA_TTS_FORMAT", "mp3"),
         default_accent=os.getenv("DEFAULT_ACCENT", "central"),
+        timeout_s=float(os.getenv("AINA_TIMEOUT_S", "10")),
+        mt_timeout_s=float(os.getenv("AINA_MT_TIMEOUT_S", "4")),
+        rate_high=int(os.getenv("AINA_RATE_HIGH", "54")),
+        rate_low=int(os.getenv("AINA_RATE_LOW", "36")),
     ),
     use_local_whisper=_get_bool("USE_LOCAL_WHISPER", False),
     local_whisper_model=os.getenv("LOCAL_WHISPER_MODEL", "small"),
     video_delay_seconds=float(os.getenv("VIDEO_DELAY_SECONDS", "3.0")),
-    audio_chunk_min_seconds=float(os.getenv("AUDIO_CHUNK_MIN_SECONDS", "3.0")),
-    audio_chunk_max_seconds=float(os.getenv("AUDIO_CHUNK_MAX_SECONDS", "4.5")),
+    # Una frase amb menys veu que això és un cop o una tos; més llarga es talla
+    audio_chunk_min_seconds=float(os.getenv("AUDIO_CHUNK_MIN_SECONDS", "0.3")),
+    audio_chunk_max_seconds=float(os.getenv("AUDIO_CHUNK_MAX_SECONDS", "8.0")),
     camera_index=int(os.getenv("CAMERA_INDEX", "0")),
     audio_sample_rate=int(os.getenv("AUDIO_SAMPLE_RATE", "16000")),
     host=os.getenv("HOST", "0.0.0.0"),
     port=int(os.getenv("PORT", "8000")),
+    camera_device=os.getenv("CAMERA_DEVICE") or _default_camera(),
+    video_size=os.getenv("VIDEO_SIZE", "1280x720"),
+    video_framerate=int(os.getenv("VIDEO_FRAMERATE", "30")),
+    # Receptor USB dels micros de solapa. El de la webcam: hw:CARD=B105,DEV=0
+    mic_device=os.getenv("MIC_DEVICE", "hw:CARD=Device,DEV=0"),
+    silence_end_ms=int(os.getenv("SILENCE_END_MS", "700")),
+    min_rms=int(os.getenv("MIN_RMS", "400")),
+    partials=_get_bool("PARTIALS", True),
+    partial_every_ms=int(os.getenv("PARTIAL_EVERY_MS", "1500")),
+    stale_seconds=float(os.getenv("STALE_SECONDS", "15")),
+    dubbing=_get_bool("DUBBING", True),
 )

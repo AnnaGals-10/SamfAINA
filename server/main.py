@@ -1,24 +1,38 @@
-"""Servidor principal FastAPI (UNO Q): frontend mòbil, vídeo MJPEG i WebSocket."""
+"""Servidor principal FastAPI (UNO Q): frontend mòbil, vídeo MJPEG i WebSocket.
+
+En arrencar posa en marxa:
+  càmera (ffmpeg) -> buffer amb retard -> GET /video (i /stream, sense retard)
+  micro (ffmpeg)  -> VAD -> pipeline Aina -> WS /ws (subtítols + doblatge per accent)
+I imprimeix la URL local amb un QR al terminal (GET /qr el dona en PNG).
+"""
 
 from __future__ import annotations
 
+import asyncio
+import io
+import os
+import socket
+import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import qrcode
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from qrcode.image.pure import PyPNGImage
 
+from ai_pipeline.pipeline import PipelineResult, TranslationPipeline
 from config import VALID_ACCENTS, settings
-from server.video_stream import DelayedVideoBuffer, mjpeg_generator
+from server.audio_capture import AudioCapture
+from server.video_stream import CameraReader, DelayedVideoBuffer, mjpeg_generator
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
-
-app = FastAPI(title="SamfAINA", version="0.1.0")
-app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+STARTED_AT = time.time()  # els start_ts/end_ts del WS són segons des d'aquí (per al .srt)
 
 video_buffer = DelayedVideoBuffer(delay_seconds=settings.video_delay_seconds)
 
@@ -63,13 +77,17 @@ class ConnectionManager:
         audio_format: str = settings.aina.tts_format,
         start_ts: float = 0.0,
         end_ts: float = 0.0,
+        phrase_id: int = 0,
+        final: bool = True,
     ) -> None:
         dead: list[WebSocket] = []
         audio_map = audio_by_accent or {}
-        for ws, client in self._clients.items():
+        for ws, client in list(self._clients.items()):
             send_audio = audio_map.get(client.accent) if client.dubbing else None
             payload: dict[str, Any] = {
                 "type": "subtitle",
+                "id": phrase_id,         # mateix id: el parcial es substitueix pel final
+                "final": final,          # False = provisional (encara s'està parlant)
                 "text_ca": text_ca,
                 "text_es": text_es,
                 "accent": client.accent,
@@ -89,11 +107,65 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 
+async def on_pipeline_result(r: PipelineResult) -> None:
+    await manager.broadcast_subtitle(
+        text_ca=r.text_ca, text_es=r.text_es, audio_by_accent=r.audio_by_accent,
+        audio_format=r.audio_format, start_ts=round(r.start_ts - STARTED_AT, 2),
+        end_ts=round(r.end_ts - STARTED_AT, 2), phrase_id=r.phrase_id, final=r.final)
+
+
+pipeline = TranslationPipeline(on_result=on_pipeline_result, get_active_accents=manager.active_accents)
+
+
+# ---- IP local i QR ------------------------------------------------------------
+def local_ip() -> str:
+    """IP de la xarxa local (Wi-Fi), no la de Tailscale (100.x) ni Docker (172.17)."""
+    bad = ("100.", "127.", "172.17.")
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))  # no envia res: només tria la interfície
+            ip = s.getsockname()[0]
+        if not ip.startswith(bad):
+            return ip
+    except OSError:
+        pass
+    for ip in os.popen("hostname -I").read().split():
+        if "." in ip and not ip.startswith(bad):
+            return ip
+    return "127.0.0.1"
+
+
+PUBLIC_URL = f"http://{local_ip()}:{settings.port}/"
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    camera = CameraReader(video_buffer)
+    audio = AudioCapture(on_chunk=pipeline.enqueue_audio)
+    await pipeline.start()
+    tasks = [asyncio.create_task(camera.run()), asyncio.create_task(audio.start())]
+    print(f"\n  SamfAINA a punt: {PUBLIC_URL}\n")
+    qr = qrcode.QRCode(border=1)
+    qr.add_data(PUBLIC_URL)
+    qr.print_ascii(invert=True)
+    yield
+    audio.stop()
+    camera.stop()
+    for t in tasks:
+        t.cancel()
+    await pipeline.stop()
+
+
+app = FastAPI(title="SamfAINA", version="0.2.0", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+
+
 class TestSubtitleRequest(BaseModel):
     text_ca: str
     text_es: str = ""
     start_ts: float = 0.0
     end_ts: float = 3.0
+    dub: bool = False  # True: també genera el doblatge amb Matxa (gasta quota)
 
 
 @app.get("/")
@@ -105,9 +177,13 @@ async def index() -> FileResponse:
 async def health() -> dict[str, Any]:
     return {
         "status": "ok",
+        "url": PUBLIC_URL,
         "connected_clients": len(manager._clients),
+        "active_accents": sorted(manager.active_accents()),
         "video_delay_seconds": settings.video_delay_seconds,
         "use_local_whisper": settings.use_local_whisper,
+        "camera": settings.camera_device,
+        "mic": settings.mic_device,
     }
 
 
@@ -118,21 +194,45 @@ async def get_accents() -> dict[str, str]:
 
 @app.get("/video")
 async def video_feed() -> StreamingResponse:
+    """Vídeo amb el retard de VIDEO_DELAY_SECONDS (per quadrar amb els subtítols)."""
     return StreamingResponse(
         mjpeg_generator(video_buffer),
         media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-cache, no-store"},
     )
+
+
+@app.get("/stream")
+async def live_feed() -> StreamingResponse:
+    """Vídeo en directe sense retard (per comprovar la càmera)."""
+    return StreamingResponse(
+        mjpeg_generator(video_buffer, delay=0),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-cache, no-store"},
+    )
+
+
+@app.get("/qr")
+async def qr_png() -> Response:
+    out = io.BytesIO()
+    qrcode.make(PUBLIC_URL, image_factory=PyPNGImage, box_size=10).save(out)
+    return Response(out.getvalue(), media_type="image/png")
+
+
+_test_ids = iter(range(1_000_000, 10**9))
 
 
 @app.post("/api/test-subtitle")
 async def test_subtitle(body: TestSubtitleRequest) -> dict[str, str]:
     """Endpoint de proves per validar el frontend mòbil sense necessitat de càmera ni API."""
-    await manager.broadcast_subtitle(
-        text_ca=body.text_ca,
-        text_es=body.text_es,
-        start_ts=body.start_ts,
-        end_ts=body.end_ts,
-    )
+    result = PipelineResult(
+        text_es=body.text_es, text_ca=body.text_ca, audio_by_accent={},
+        audio_format=settings.aina.tts_format, start_ts=STARTED_AT + body.start_ts,
+        end_ts=STARTED_AT + body.end_ts, phrase_id=next(_test_ids), final=True)
+    if body.dub:
+        await pipeline._out_queue.put(result)  # passa pel doblatge com una frase real
+    else:
+        await on_pipeline_result(result)
     return {"status": "sent"}
 
 
@@ -150,3 +250,11 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 )
     except WebSocketDisconnect:
         manager.disconnect(websocket)
+    except Exception:  # noqa: BLE001 — JSON mal format o connexió tallada
+        manager.disconnect(websocket)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host=settings.host, port=settings.port)

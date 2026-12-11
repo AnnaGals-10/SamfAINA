@@ -41,3 +41,6 @@ tmp/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Logs del servidor
+*.log
