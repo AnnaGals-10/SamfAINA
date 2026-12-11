@@ -26,24 +26,40 @@ function sendPreferences() {
   );
 }
 
+// Un sol reproductor reutilitzat: els mòbils (sobretot iPhone) només deixen
+// sonar àudio després d'un toc de l'usuari. El primer toc a la pàgina el
+// "desbloqueja" reproduint 0,1 s de silenci.
+const player = new Audio();
+const SILENCE_MP3 =
+  "data:audio/mpeg;base64,SUQzBAAAAAAAIlRTU0UAAAAOAAADTGF2ZjYxLjcuMTAzAAAAAAAAAAAAAAD/80DEAAAAA0gAAAAATEFNRTMuMTAwVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQsRbAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQMSkAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//NCxKMAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//NAxKQAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/80LEowAAA0gAAAAAVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=";
+let audioUnlocked = false;
+function unlockAudio() {
+  if (audioUnlocked) return;
+  audioUnlocked = true;
+  player.src = SILENCE_MP3;
+  player.play().catch(() => { audioUnlocked = false; });
+}
+document.addEventListener("click", unlockAudio);
+document.addEventListener("touchend", unlockAudio);
+
 function playNextAudio() {
   if (isPlayingAudio || audioQueue.length === 0) return;
   isPlayingAudio = true;
   const { b64, format } = audioQueue.shift();
   const mime = format === "mp3" ? "audio/mpeg" : "audio/wav";
-  const audio = new Audio(`data:${mime};base64,${b64}`);
-  audio.onended = () => {
-    isPlayingAudio = false;
-    playNextAudio();
-  };
-  audio.onerror = () => {
-    isPlayingAudio = false;
-    playNextAudio();
-  };
-  audio.play().catch(() => {
+  player.src = `data:${mime};base64,${b64}`;
+  player.play().catch(() => {
     isPlayingAudio = false;
   });
 }
+player.onended = () => {
+  isPlayingAudio = false;
+  playNextAudio();
+};
+player.onerror = () => {
+  isPlayingAudio = false;
+  playNextAudio();
+};
 
 function connectWebSocket() {
   const protocol = location.protocol === "https:" ? "wss" : "ws";
@@ -63,6 +79,11 @@ function connectWebSocket() {
     const msg = JSON.parse(event.data);
     if (msg.type === "subtitle" && msg.text_ca) {
       subtitleOverlay.textContent = msg.text_ca;
+      // Parcial (final:false): text provisional mentre es parla; no va al .srt
+      subtitleOverlay.classList.toggle("partial", msg.final === false);
+      if (msg.final === false) return;
+      // Si l'àudio va acumulat, saltem el més vell per no quedar enrere
+      while (audioQueue.length > 1) audioQueue.shift();
       subtitleHistory.push({
         start: msg.start_ts ?? subtitleHistory.length * 3,
         end: msg.end_ts ?? (subtitleHistory.length + 1) * 3,

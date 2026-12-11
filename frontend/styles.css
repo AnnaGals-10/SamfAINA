@@ -122,3 +122,9 @@ button {
   font-weight: 600;
   cursor: pointer;
 }
+
+/* Subtítol provisional (encara s'està parlant): es substitueix pel definitiu */
+.subtitle-box.partial {
+  opacity: 0.75;
+  font-style: italic;
+}

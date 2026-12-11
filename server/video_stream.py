@@ -1,4 +1,12 @@
-"""Captura de webcam i buffer circular amb retard fix per sincronitzar vídeo i subtítols."""
+"""Webcam -> buffer circular amb retard fix per sincronitzar vídeo i subtítols.
+
+- UN SOL lector de càmera: ffmpeg amb `-c copy` (no recodifica: copia el MJPEG
+  que ja dona la webcam, la UNO Q gairebé no gasta CPU). Separem els JPEG pels
+  marcadors FFD8 (inici) / FFD9 (final).
+- Els frames es guarden amb la seva hora en un buffer COMPARTIT: cada mòbil
+  rep el frame de fa `delay` segons, sense treure'l als altres.
+- Si la càmera cau, ffmpeg es torna a obrir al cap de 2 s.
+"""
 
 from __future__ import annotations
 
@@ -9,39 +17,86 @@ from typing import AsyncGenerator
 
 from config import settings
 
+SOI, EOI = b"\xff\xd8", b"\xff\xd9"
+
 
 class DelayedVideoBuffer:
     """Emmagatzema frames JPEG amb timestamp per servir-los amb un retard fix."""
 
-    def __init__(self, delay_seconds: float = settings.video_delay_seconds) -> None:
+    def __init__(self, delay_seconds: float = settings.video_delay_seconds,
+                 fps: int = settings.video_framerate) -> None:
         self.delay_seconds = delay_seconds
-        self._frames: deque[tuple[float, bytes]] = deque(maxlen=300)
+        # Prou frames per cobrir el retard + 2 s de marge
+        self._frames: deque[tuple[float, bytes]] = deque(maxlen=int(fps * (delay_seconds + 2)) + 1)
 
     def push_frame(self, jpeg_bytes: bytes) -> None:
         self._frames.append((time.monotonic(), jpeg_bytes))
 
-    def get_delayed_frame(self) -> bytes | None:
+    def get_delayed_frame(self, delay: float | None = None) -> bytes | None:
+        """El frame més nou que tingui com a mínim `delay` segons (no l'esborra)."""
         if not self._frames:
             return None
-        target_ts = time.monotonic() - self.delay_seconds
-        frame: bytes | None = None
-        while len(self._frames) > 1 and self._frames[0][0] <= target_ts:
-            _, frame = self._frames.popleft()
-        return frame or self._frames[0][1]
+        target = time.monotonic() - (self.delay_seconds if delay is None else delay)
+        for ts, frame in reversed(self._frames):
+            if ts <= target:
+                return frame
+        return self._frames[0][1]  # encara no tenim prou història
 
 
-async def mjpeg_generator(buffer: DelayedVideoBuffer, fps: float = 20.0) -> AsyncGenerator[bytes, None]:
-    """Genera un flux `multipart/x-mixed-replace` compatible amb qualsevol navegador mòbil.
+class CameraReader:
+    """Un únic procés ffmpeg llegint la webcam i alimentant el buffer."""
 
-    TODO: Connectar la captura real amb OpenCV (`cv2.VideoCapture(settings.camera_index)`)
-    o `ffmpeg` a la UNO Q alimentant `buffer.push_frame(...)`.
-    """
+    def __init__(self, buffer: DelayedVideoBuffer, device: str = settings.camera_device) -> None:
+        self.buffer = buffer
+        self.device = device
+        self._proc: asyncio.subprocess.Process | None = None
+
+    async def run(self) -> None:
+        cmd = [
+            "ffmpeg", "-loglevel", "fatal", "-nostdin",
+            "-f", "v4l2", "-input_format", "mjpeg",
+            "-video_size", settings.video_size, "-framerate", str(settings.video_framerate),
+            "-i", self.device, "-c", "copy", "-f", "mjpeg", "pipe:1",
+        ]
+        while True:
+            print(f"[cam] obrint {self.device}")
+            self._proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE)
+            buf = b""
+            try:
+                while chunk := await self._proc.stdout.read(65536):
+                    buf += chunk
+                    while True:
+                        start = buf.find(SOI)
+                        if start < 0:
+                            buf = b""
+                            break
+                        end = buf.find(EOI, start + 2)
+                        if end < 0:
+                            buf = buf[start:]
+                            break
+                        self.buffer.push_frame(buf[start:end + 2])
+                        buf = buf[end + 2:]
+            finally:
+                if self._proc.returncode is None:
+                    self._proc.kill()
+                await self._proc.wait()
+            print(f"[cam] ffmpeg ha sortit ({self._proc.returncode}); reintent en 2 s")
+            await asyncio.sleep(2)
+
+    def stop(self) -> None:
+        if self._proc and self._proc.returncode is None:
+            self._proc.kill()
+
+
+async def mjpeg_generator(buffer: DelayedVideoBuffer, delay: float | None = None,
+                          fps: float = settings.video_framerate) -> AsyncGenerator[bytes, None]:
+    """Flux `multipart/x-mixed-replace` compatible amb qualsevol navegador mòbil."""
     interval = 1.0 / max(fps, 1.0)
+    last: bytes | None = None
     while True:
-        frame = buffer.get_delayed_frame()
-        if frame is not None:
-            yield (
-                b"--frame\r\n"
-                b"Content-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
-            )
+        frame = buffer.get_delayed_frame(delay)
+        if frame is not None and frame is not last:
+            last = frame
+            yield (b"--frame\r\nContent-Type: image/jpeg\r\n"
+                   + f"Content-Length: {len(frame)}\r\n\r\n".encode() + frame + b"\r\n")
         await asyncio.sleep(interval)

@@ -38,11 +38,30 @@ SamfAINA/
    cp .env.example .env
    # Edita .env amb AINA_API_KEY i AINA_BASE_URL
    ```
-3. Arrenca el servidor:
+3. Arrenca el servidor (a la UNO Q cal `ffmpeg` del sistema per a càmera i micro):
    ```bash
-   uvicorn server.main:app --host 0.0.0.0 --port 8000 --reload
+   python -m server.main
+   # o bé: uvicorn server.main:app --host 0.0.0.0 --port 8000
    ```
+   En arrencar imprimeix la URL local i un QR al terminal (`GET /qr` el dona en PNG).
 4. Obre `http://<IP-DE-LA-UNO-Q>:8000` des de qualsevol mòbil connectat a la mateixa xarxa.
+   El primer toc a la pàgina activa l'àudio del doblatge (requisit dels navegadors mòbils).
+
+## Com funciona
+
+```text
+Webcam ──ffmpeg -c copy──► buffer amb retard (VIDEO_DELAY_SECONDS) ──► GET /video (MJPEG)
+Micro de solapa ──ffmpeg──► VAD per energia (frases + parcials cada 1,5 s)
+   └─► Whisper (es) ─► SalamandraTA (es→ca, ALIA-40B si falla) ─► Matxa TTS (accent de cada mòbil)
+        └─► WS /ws: {"type":"subtitle","id","final","text_ca","text_es","audio_b64",...}
+```
+
+- **Un sol lector** de càmera i de micro per a tots els mòbils.
+- **Subtítols parcials** (`final:false`) mentre es parla; el definitiu els substitueix.
+- **Quota de l'API** (60/min): els parcials es descarten abans que els finals i el doblatge;
+  després d'un 429 es fa una pausa. Frases de més de 15 s d'antiguitat se salten.
+- Proves sense micro: `curl -X POST :8000/api/test-subtitle -H 'Content-Type: application/json' -d '{"text_ca":"Hola","dub":true}'`
+- Estat: `GET /health` (clients, accents actius, càmera i micro).
 
 ## Impacte i cost del maquinari
 Vegeu el detall de costos, casos d'ús (persones sordes, creadors de contingut, normalització lingüística del català) i guió de presentació a [`docs/pitch.md`](docs/pitch.md).
