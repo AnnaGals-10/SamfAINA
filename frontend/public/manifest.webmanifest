@@ -1,0 +1,19 @@
+{
+  "name": "SamfAINA · Subtítols en català",
+  "short_name": "SamfAINA",
+  "description": "Subtitulació en temps real en català des de càmera externa i placa.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#050505",
+  "theme_color": "#050505",
+  "lang": "ca",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

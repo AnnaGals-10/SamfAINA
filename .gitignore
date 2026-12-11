@@ -21,6 +21,10 @@ models/
 *.bin
 *.onnx
 
+# Frontend / Node
+node_modules/
+.vite/
+
 # Fitxers multimèdia temporals i proves
 *.wav
 *.mp3
