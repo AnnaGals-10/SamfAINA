@@ -23,6 +23,8 @@ from ai_pipeline.audio_vad import AudioChunk
 from ai_pipeline.local_fallback import LocalWhisperFallback
 from config import settings
 
+MATXA_CHARS_PER_S = 15.8  # velocitat de parla de Matxa a speed=1 (mesurat)
+
 # Frases que Whisper s'inventa amb soroll o silenci
 HALLUCINATIONS = ("amara.org", "subtítulos realizados", "subtitulado por",
                   "subtítulos por la comunidad", "gracias por ver el vídeo",
@@ -153,6 +155,20 @@ class TranslationPipeline:
             except Exception as exc:  # noqa: BLE001 — una frase fallida no atura la resta
                 print(f"[pipe] error #{chunk.phrase_id}: {describe_error(exc)}")
 
+    # ---- doblatge ajustat a la durada original -------------------------------------
+    @staticmethod
+    def _dub_speed(result: PipelineResult) -> float:
+        """Velocitat de Matxa perquè el català no duri més que la frase original.
+        Matxa parla a ~15,8 caràcters/s a velocitat 1 (mesurat), així que ho
+        podem predir del text i fer UNA sola crida (màx. DUB_MAX_SPEED)."""
+        if not settings.dub_fit_speed:
+            return 1.0
+        speech_s = result.end_ts - result.start_ts - settings.silence_end_ms / 1000
+        dub_s = len(result.text_ca) / MATXA_CHARS_PER_S
+        if speech_s < 0.8:
+            return 1.0
+        return round(min(settings.dub_max_speed, max(1.0, dub_s / speech_s)), 2)
+
     # ---- doblatge (Matxa) i enviament, en ordre ----------------------------------
     async def _out_worker(self) -> None:
         while True:
@@ -161,16 +177,18 @@ class TranslationPipeline:
             if accents:
                 async def _synth(accent: str) -> tuple[str, str | None]:
                     try:
-                        audio = await self._client.synthesize(result.text_ca, accent=accent)
+                        audio = await self._client.synthesize(result.text_ca, accent=accent,
+                                                              speed=speed)
                         return accent, base64.b64encode(audio).decode("ascii") if audio else None
                     except Exception as exc:  # noqa: BLE001 — sense àudio, el subtítol surt igual
                         print(f"[dub] #{result.phrase_id} {accent}: {describe_error(exc)}")
                         return accent, None
 
+                speed = self._dub_speed(result)
                 a = time.time()
                 pairs = await asyncio.gather(*(_synth(acc) for acc in accents))
                 result.audio_by_accent = {acc: b64 for acc, b64 in pairs if b64}
-                print(f"[dub #{result.phrase_id}] {sorted(result.audio_by_accent)} "
+                print(f"[dub #{result.phrase_id}] {sorted(result.audio_by_accent)} x{speed} "
                       f"en {time.time() - a:.2f} s")
             try:
                 await self._on_result(result)

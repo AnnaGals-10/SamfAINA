@@ -104,6 +104,9 @@ class Settings:
     partial_every_ms: int
     stale_seconds: float
     dubbing: bool
+    sync_subtitles: bool
+    dub_fit_speed: bool
+    dub_max_speed: float
 
 
 settings = Settings(
@@ -128,10 +131,12 @@ settings = Settings(
     ),
     use_local_whisper=_get_bool("USE_LOCAL_WHISPER", False),
     local_whisper_model=os.getenv("LOCAL_WHISPER_MODEL", "small"),
-    video_delay_seconds=float(os.getenv("VIDEO_DELAY_SECONDS", "3.0")),
+    # 8 s: dona temps a que la majoria de frases estiguin traduïdes i doblades
+    video_delay_seconds=float(os.getenv("VIDEO_DELAY_SECONDS", "8.0")),
     # Una frase amb menys veu que això és un cop o una tos; més llarga es talla
     audio_chunk_min_seconds=float(os.getenv("AUDIO_CHUNK_MIN_SECONDS", "0.3")),
-    audio_chunk_max_seconds=float(os.getenv("AUDIO_CHUNK_MAX_SECONDS", "8.0")),
+    # Frases de màx. 5 s: les llargues arribarien tard al vídeo retardat
+    audio_chunk_max_seconds=float(os.getenv("AUDIO_CHUNK_MAX_SECONDS", "5.0")),
     camera_index=int(os.getenv("CAMERA_INDEX", "0")),
     audio_sample_rate=int(os.getenv("AUDIO_SAMPLE_RATE", "16000")),
     host=os.getenv("HOST", "0.0.0.0"),
@@ -147,4 +152,9 @@ settings = Settings(
     partial_every_ms=int(os.getenv("PARTIAL_EVERY_MS", "1500")),
     stale_seconds=float(os.getenv("STALE_SECONDS", "15")),
     dubbing=_get_bool("DUBBING", True),
+    # Reté cada subtítol fins que la frase comença al vídeo retardat
+    sync_subtitles=_get_bool("SYNC_SUBTITLES", True),
+    # Accelera el doblatge si dura més que la frase original (paràmetre speed de Matxa)
+    dub_fit_speed=_get_bool("DUB_FIT_SPEED", True),
+    dub_max_speed=float(os.getenv("DUB_MAX_SPEED", "1.3")),
 )

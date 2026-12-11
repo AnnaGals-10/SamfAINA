@@ -156,12 +156,12 @@ class AinaClient:
         }, low=low)
 
     async def synthesize(self, text_ca: str, accent: str | None = None, speed: float = 1.0,
-                         response_format: str | None = None) -> bytes:
+                         response_format: str | None = None, low: bool = False) -> bytes:
         """Matxa TTS: text en català -> àudio (el retorna directament, no un JSON)."""
         cleaned = text_ca.strip()
         if not cleaned:
             return b""
-        r = await self._post("/audio/speech", json={
+        r = await self._post("/audio/speech", low=low, json={
             "model": self._cfg.matxa_model,
             "voice": resolve_matxa_voice(accent),
             "input": cleaned,

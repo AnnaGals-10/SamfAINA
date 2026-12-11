@@ -107,11 +107,43 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 
-async def on_pipeline_result(r: PipelineResult) -> None:
+_sent_final: set[int] = set()   # frases el final de les quals ja s'ha enviat
+_sync_stats = {"a_temps": 0, "tard": 0}
+
+
+async def _send(r: PipelineResult) -> None:
     await manager.broadcast_subtitle(
         text_ca=r.text_ca, text_es=r.text_es, audio_by_accent=r.audio_by_accent,
         audio_format=r.audio_format, start_ts=round(r.start_ts - STARTED_AT, 2),
         end_ts=round(r.end_ts - STARTED_AT, 2), phrase_id=r.phrase_id, final=r.final)
+
+
+async def _release_at(r: PipelineResult, when: float) -> None:
+    await asyncio.sleep(max(0.0, when - time.time()))
+    _sent_final.add(r.phrase_id)
+    await _send(r)
+
+
+async def on_pipeline_result(r: PipelineResult) -> None:
+    """SINCRONITZACIÓ: el vídeo va amb VIDEO_DELAY_SECONDS de retard. Cada frase
+    s'envia quan comença al vídeo retardat (inici + retard): així el subtítol i
+    la veu catalana arrenquen quan la persona comença a parlar a la pantalla.
+    Si una frase arriba tard, s'envia de seguida (i aquí sí que ajuden els parcials)."""
+    if not settings.sync_subtitles:
+        await _send(r)
+        return
+    when = r.start_ts + settings.video_delay_seconds
+    late = time.time() >= when
+    if not r.final:
+        # Parcial: només si la frase ja va tard al vídeo i encara no en tenim el final
+        if late and r.phrase_id not in _sent_final:
+            await _send(r)
+        return
+    _sync_stats["tard" if late else "a_temps"] += 1
+    print(f"[sync #{r.phrase_id}] {'TARD' if late else 'a temps'} "
+          f"({time.time() - r.start_ts:.1f} s des de l'inici, retard vídeo {settings.video_delay_seconds:.0f} s) "
+          f"total a temps {_sync_stats['a_temps']}/{sum(_sync_stats.values())}")
+    asyncio.create_task(_release_at(r, when))  # no bloqueja la frase següent
 
 
 pipeline = TranslationPipeline(on_result=on_pipeline_result, get_active_accents=manager.active_accents)
@@ -181,6 +213,8 @@ async def health() -> dict[str, Any]:
         "connected_clients": len(manager._clients),
         "active_accents": sorted(manager.active_accents()),
         "video_delay_seconds": settings.video_delay_seconds,
+        "sync_subtitles": settings.sync_subtitles,
+        "sync_stats": _sync_stats,
         "use_local_whisper": settings.use_local_whisper,
         "camera": settings.camera_device,
         "mic": settings.mic_device,
