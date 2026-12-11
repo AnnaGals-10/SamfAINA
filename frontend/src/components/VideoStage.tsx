@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { ServerConfig } from "../services/serverConfig";
 import { getCameraStreamUrl, getHlsStreamUrl } from "../services/streamService";
+import { speakerColor, speakerLabel } from "../services/speakers";
 import { HlsVideo } from "./HlsVideo";
 import type {
   HardwareSettings,
@@ -287,6 +288,16 @@ export function VideoStage({
                   : "bottom-12 sm:bottom-13"
               }`}
             >
+              {/* Qui parla (només si el servidor fa diarització) */}
+              {liveCaption.speaker && visibleCa.length > 0 && (
+                <span
+                  className="subtitle-shadow text-[10.5px] font-semibold uppercase tracking-wider"
+                  style={{ color: speakerColor(liveCaption.speaker) }}
+                >
+                  {speakerLabel(liveCaption.speaker)}
+                </span>
+              )}
+
               {/* Transcripció de l'idioma original (en segon pla) */}
               {visibleEs.length > 0 && (
                 <p className="subtitle-shadow max-w-[92%] text-[11px] sm:text-[12.5px] font-normal leading-tight text-white/60">
@@ -299,20 +310,18 @@ export function VideoStage({
                 className="subtitle-shadow max-w-[95%] font-display font-semibold leading-snug tracking-tight text-white transition-[font-size] duration-150"
                 style={{
                   fontSize: `${isFullscreen ? Math.min(30, subtitleFontSize + 3) : subtitleFontSize}px`,
+                  color: speakerColor(liveCaption.speaker),
                 }}
               >
                 {visibleCa.length > 0 ? (
                   visibleCa.map((word, idx) => {
-                    const isCurrentWord = idx === visibleCa.length - 1;
                     return (
                       <span
                         key={`${liveCaption.startSeconds}-${windowStartCa + idx}`}
                       >
                         <span
                           className={
-                            isCurrentWord
-                              ? "text-white"
-                              : "text-white"
+                            liveCaption.speaker ? "" : "text-white"
                           }
                         >
                           {word}

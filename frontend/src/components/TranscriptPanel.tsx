@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { speakerColor } from "../services/speakers";
 import type {
   HardwareStatus,
   LiveCaptionState,
@@ -177,6 +178,14 @@ export function TranscriptPanel({
                       {item.timestamp}
                     </span>
                     <div className="min-w-0 space-y-0.5">
+                      {item.speaker && (
+                        <p
+                          className="text-[10px] font-semibold uppercase tracking-wider"
+                          style={{ color: speakerColor(item.speakerId) }}
+                        >
+                          {item.speaker}
+                        </p>
+                      )}
                       <p className="text-[13px] font-medium leading-snug text-white">
                         {item.textCa}
                       </p>

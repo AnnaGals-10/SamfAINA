@@ -83,6 +83,7 @@ class ConnectionManager:
         phrase_id: int = 0,
         final: bool = True,
         start_abs: float = 0.0,
+        speaker: int | None = None,
     ) -> None:
         dead: list[WebSocket] = []
         audio_map = audio_by_accent or {}
@@ -100,6 +101,7 @@ class ConnectionManager:
                 "start_ts": start_ts,
                 "end_ts": end_ts,
                 "start_abs": start_abs,  # hora real d'inici (per sincronitzar amb el rellotge HLS)
+                "speaker": speaker,      # 1, 2, 3... qui parla (null si DIARIZATION=false)
             }
             try:
                 await ws.send_json(payload)
@@ -121,7 +123,7 @@ async def _send(r: PipelineResult) -> None:
         text_ca=r.text_ca, text_es=r.text_es, audio_by_accent=r.audio_by_accent,
         audio_format=r.audio_format, start_ts=round(r.start_ts - STARTED_AT, 2),
         end_ts=round(r.end_ts - STARTED_AT, 2), phrase_id=r.phrase_id, final=r.final,
-        start_abs=round(r.start_ts, 3))
+        start_abs=round(r.start_ts, 3), speaker=r.speaker)
 
 
 async def _release_at(r: PipelineResult, when: float) -> None:
@@ -295,6 +297,7 @@ async def health() -> dict[str, Any]:
         "sync_subtitles": settings.sync_subtitles,
         "sync_offset_seconds": settings.sync_offset_seconds,
         "hls": bool(hls_muxer),
+        "diarization": settings.diarization,
         "hls_pdt_skew": hls_muxer.pdt_skew if hls_muxer else 0.0,
         "app_build": _app_build(),  # canvia amb cada npm run build: l'app es recarrega sola
         "sync_stats": _sync_stats,
@@ -354,6 +357,14 @@ async def test_subtitle(body: TestSubtitleRequest) -> dict[str, str]:
     else:
         await on_pipeline_result(result)
     return {"status": "sent"}
+
+
+@app.post("/api/reset-speakers")
+async def reset_speakers() -> dict[str, str]:
+    """Oblida les persones reconegudes (p. ex. abans de començar la demo)."""
+    if pipeline._speakers is not None:
+        pipeline._speakers.reset()
+    return {"status": "ok"}
 
 
 @app.websocket("/ws")

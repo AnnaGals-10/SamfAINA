@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import glob
 import os
+from pathlib import Path
 from dataclasses import dataclass
 from dotenv import load_dotenv
 
@@ -113,6 +114,11 @@ class Settings:
     hls_accent: str
     hls_audio_lead: float
     hls_fit_duration: bool
+    diarization: bool
+    diarization_model: str
+    diarization_threshold: float
+    diarization_max_speakers: int
+    diarization_min_seconds: float
     hls_segment_seconds: float
     hls_fit_min: float
     hls_fit_max: float
@@ -176,6 +182,13 @@ settings = Settings(
     hls_audio_lead=float(os.getenv("HLS_AUDIO_LEAD", "0.28")),
     # Ajusta cada doblatge (atempo) a la durada exacta de la frase original
     hls_fit_duration=_get_bool("HLS_FIT_DURATION", True),
+    # Qui parla: empremta de veu per frase (models/…onnx, sherpa-onnx). Apagat per defecte.
+    diarization=_get_bool("DIARIZATION", False),
+    diarization_model=os.getenv("DIARIZATION_MODEL", str(
+        Path(__file__).resolve().parent / "models" / "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx")),
+    diarization_threshold=float(os.getenv("DIARIZATION_THRESHOLD", "0.6")),
+    diarization_max_speakers=int(os.getenv("DIARIZATION_MAX_SPEAKERS", "4")),
+    diarization_min_seconds=float(os.getenv("DIARIZATION_MIN_SECONDS", "1.0")),
     # Segments més curts = el mòbil va més a prop del directe (menys retard total)
     hls_segment_seconds=float(os.getenv("HLS_SEGMENT_SECONDS", "1.0")),
     hls_fit_min=float(os.getenv("HLS_FIT_MIN", "0.8")),

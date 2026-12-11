@@ -17,6 +17,8 @@ export interface TranscriptEntry {
   textCa: string;
   textEs?: string;
   speaker?: string;
+  /** 1, 2, 3... qui parla (diarització al servidor) */
+  speakerId?: number;
   createdAtMs: number;
 }
 
@@ -27,6 +29,8 @@ export interface LiveCaptionState {
   activeWordIndexEs: number;
   timestamp: string;
   startSeconds: number;
+  /** Qui parla (si el servidor té DIARIZATION=true) */
+  speaker?: number;
 }
 
 export interface HardwareSettings {

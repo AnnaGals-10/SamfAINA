@@ -5,6 +5,7 @@ import {
 } from "../data/mockCatalanPhrases";
 import { getPlayingTime } from "../services/playbackClock";
 import type { ServerConfig } from "../services/serverConfig";
+import { speakerLabel } from "../services/speakers";
 import {
   formatClockTimestamp,
   getTranscriptionWebSocketUrl,
@@ -24,6 +25,8 @@ interface BackendSubtitlePayload {
   final?: boolean;
   /** Hora UNIX de l'inici de la frase (per sincronitzar amb el vídeo HLS) */
   start_abs?: number;
+  /** 1, 2, 3... qui parla (null si el servidor no fa diarització) */
+  speaker?: number | null;
   text_ca?: string;
   text_es?: string;
   accent?: string;
@@ -275,6 +278,7 @@ export function useStreamSession(
           activeWordIndexEs: Math.max(0, wordsEs.length - 1),
           timestamp: clock,
           startSeconds: startSec,
+          speaker: msg.speaker ?? undefined,
         });
         setAudioPulse(
           Array.from({ length: 7 }, () => 0.35 + Math.random() * 0.65)
@@ -289,6 +293,8 @@ export function useStreamSession(
           endSeconds: endSec,
           textCa: msg.text_ca!,
           textEs: textEs || undefined,
+          speaker: speakerLabel(msg.speaker),
+          speakerId: msg.speaker ?? undefined,
           createdAtMs: Date.now(),
         };
         setHistory((prev) =>

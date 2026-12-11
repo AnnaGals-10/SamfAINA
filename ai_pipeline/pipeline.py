@@ -22,7 +22,7 @@ from typing import Awaitable, Callable
 from ai_pipeline.aina_client import AinaClient, RateLimited, describe_error
 from ai_pipeline.audio_vad import AudioChunk
 from ai_pipeline.local_fallback import LocalWhisperFallback
-from config import settings
+from config import resolve_matxa_voice, settings
 
 MATXA_CHARS_PER_S = 15.8  # velocitat de parla de Matxa a speed=1 (mesurat)
 
@@ -53,6 +53,7 @@ class PipelineResult:
     end_ts: float
     phrase_id: int = 0
     final: bool = True
+    speaker: int | None = None   # 1, 2, 3... si DIARIZATION=true
 
 
 ResultCallback = Callable[[PipelineResult], Awaitable[None]]
@@ -75,6 +76,7 @@ class TranslationPipeline:
         self._client: AinaClient | None = None
         self._partial_busy = False
         self._closed: set[int] = set()   # frases ja tancades: no més parcials
+        self._speakers = None            # SpeakerTracker si DIARIZATION=true
 
     async def enqueue_audio(self, chunk: AudioChunk) -> None:
         """Rep un fragment del VAD sense bloquejar la captura."""
@@ -91,6 +93,10 @@ class TranslationPipeline:
 
     async def start(self) -> None:
         self._client = AinaClient()
+        if settings.diarization:
+            from ai_pipeline.diarization import SpeakerTracker
+            self._speakers = await asyncio.to_thread(SpeakerTracker)
+            print(f"[diar] activada (llindar {settings.diarization_threshold})")
         self._tasks = [asyncio.create_task(self._worker()),
                        asyncio.create_task(self._out_worker())]
 
@@ -146,8 +152,23 @@ class TranslationPipeline:
                 continue
             try:
                 a = time.time()
+                # Qui parla: es calcula en un fil mentre Whisper transcriu (no afegeix retard)
+                who = None
+                if self._speakers is not None:
+                    who = asyncio.create_task(asyncio.to_thread(
+                        self._speakers.embed, chunk.wav_bytes[44:], settings.audio_sample_rate,
+                        chunk.end_ts - chunk.start_ts - settings.silence_end_ms / 1000))
                 text_es = await self._transcribe(chunk)
                 b = time.time()
+                speaker = None
+                if who is not None and text_es:
+                    try:
+                        emb, dt = await who
+                        speaker, sim = self._speakers.assign(emb)
+                        print(f"[diar #{chunk.phrase_id}] persona {speaker} "
+                              f"(similitud {sim:.2f}, {dt:.2f} s)")
+                    except Exception as exc:  # noqa: BLE001 — sense persona, la resta segueix
+                        print(f"[diar #{chunk.phrase_id}] error: {exc!r}")
                 if not text_es:
                     continue
                 text_ca = await self._client.translate(text_es, "es", "ca")
@@ -159,7 +180,8 @@ class TranslationPipeline:
                 await self._out_queue.put(PipelineResult(
                     text_es=text_es, text_ca=text_ca, audio_by_accent={},
                     audio_format=settings.aina.tts_format, start_ts=chunk.start_ts,
-                    end_ts=chunk.end_ts, phrase_id=chunk.phrase_id, final=True))
+                    end_ts=chunk.end_ts, phrase_id=chunk.phrase_id, final=True,
+                    speaker=speaker))
             except RateLimited as exc:
                 print(f"[pipe] frase #{chunk.phrase_id} saltada: sense quota ({exc})")
             except Exception as exc:  # noqa: BLE001 — una frase fallida no atura la resta
@@ -181,6 +203,14 @@ class TranslationPipeline:
             return 1.0
         return round(min(settings.dub_max_speed, max(1.0, dub_s / speech_s)), 2)
 
+    @staticmethod
+    def _voice_for(accent: str, speaker: int | None) -> str:
+        """Cada persona amb una veu de Matxa diferent: la de l'accent per a la
+        persona 1 i les següents veus ("0".."7") per a la 2, la 3..."""
+        if not speaker or speaker <= 1:
+            return accent
+        return str((int(resolve_matxa_voice(accent)) + speaker - 1) % 8)
+
     # ---- doblatge (Matxa) i enviament, en ordre ----------------------------------
     async def _out_worker(self) -> None:
         while True:
@@ -189,8 +219,9 @@ class TranslationPipeline:
             if accents:
                 async def _synth(accent: str) -> tuple[str, str | None]:
                     try:
-                        audio = await self._client.synthesize(result.text_ca, accent=accent,
-                                                              speed=speed)
+                        audio = await self._client.synthesize(
+                            result.text_ca, accent=self._voice_for(accent, result.speaker),
+                            speed=speed)
                         return accent, base64.b64encode(audio).decode("ascii") if audio else None
                     except Exception as exc:  # noqa: BLE001 — sense àudio, el subtítol surt igual
                         print(f"[dub] #{result.phrase_id} {accent}: {describe_error(exc)}")
