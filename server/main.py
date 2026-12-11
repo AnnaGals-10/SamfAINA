@@ -132,7 +132,9 @@ async def on_pipeline_result(r: PipelineResult) -> None:
     if not settings.sync_subtitles:
         await _send(r)
         return
-    when = r.start_ts + settings.video_delay_seconds
+    # + offset: la frase inclou 0,3 s de pre-roll i el vídeo arriba al mòbil amb
+    # una mica de latència (càmera + xarxa); sense això l'àudio s'avança
+    when = r.start_ts + settings.video_delay_seconds + settings.sync_offset_seconds
     late = time.time() >= when
     if not r.final:
         # Parcial: només si la frase ja va tard al vídeo i encara no en tenim el final

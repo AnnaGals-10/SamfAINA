@@ -105,6 +105,7 @@ class Settings:
     stale_seconds: float
     dubbing: bool
     sync_subtitles: bool
+    sync_offset_seconds: float
     dub_fit_speed: bool
     dub_max_speed: float
 
@@ -154,6 +155,8 @@ settings = Settings(
     dubbing=_get_bool("DUBBING", True),
     # Reté cada subtítol fins que la frase comença al vídeo retardat
     sync_subtitles=_get_bool("SYNC_SUBTITLES", True),
+    # Positiu = subtítol i veu surten més tard (si l'àudio s'avança al vídeo, puja-ho)
+    sync_offset_seconds=float(os.getenv("SYNC_OFFSET_SECONDS", "0.5")),
     # Accelera el doblatge si dura més que la frase original (paràmetre speed de Matxa)
     dub_fit_speed=_get_bool("DUB_FIT_SPEED", True),
     dub_max_speed=float(os.getenv("DUB_MAX_SPEED", "1.3")),
