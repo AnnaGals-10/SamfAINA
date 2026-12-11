@@ -189,7 +189,7 @@ settings = Settings(
     asr_upload_ogg=_get_bool("ASR_UPLOAD_OGG", True),
     diarization_model=os.getenv("DIARIZATION_MODEL", str(
         Path(__file__).resolve().parent / "models" / "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx")),
-    diarization_threshold=float(os.getenv("DIARIZATION_THRESHOLD", "0.6")),
+    diarization_threshold=float(os.getenv("DIARIZATION_THRESHOLD", "0.5")),
     diarization_max_speakers=int(os.getenv("DIARIZATION_MAX_SPEAKERS", "4")),
     diarization_min_seconds=float(os.getenv("DIARIZATION_MIN_SECONDS", "1.0")),
     # Segments més curts = el mòbil va més a prop del directe (menys retard total)
