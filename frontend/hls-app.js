@@ -13,7 +13,7 @@ const latencyLabel = document.getElementById("latency");
 const SRC = "/hls/live.m3u8";
 
 let hls = null;
-let cfg = { video_delay_seconds: 8, sync_offset_seconds: 0.5 };
+let cfg = { video_delay_seconds: 8, sync_offset_seconds: 0.5, hls_pdt_skew: 0 };
 const pending = [];          // subtítols esperant el seu moment al vídeo
 const subtitleHistory = [];
 
@@ -33,11 +33,12 @@ function startPlayer() {
 }
 
 // Hora (segons UNIX) del fotograma que s'està veient, segons el flux
+// (corregida amb hls_pdt_skew: ffmpeg marca l'hora uns segons avançada)
 function playingTime() {
-  if (hls && hls.playingDate) return hls.playingDate.getTime() / 1000;
+  if (hls && hls.playingDate) return hls.playingDate.getTime() / 1000 - cfg.hls_pdt_skew;
   if (video.getStartDate) {
     const d = video.getStartDate();
-    if (d && !isNaN(d.getTime())) return d.getTime() / 1000 + video.currentTime;
+    if (d && !isNaN(d.getTime())) return d.getTime() / 1000 + video.currentTime - cfg.hls_pdt_skew;
   }
   return null;
 }
@@ -131,10 +132,15 @@ fontSizeRange.addEventListener("input", () => {
 });
 
 // ---- Arrencada ---------------------------------------------------------------------
-fetch("/health").then((r) => r.json()).then((h) => {
-  cfg.video_delay_seconds = h.video_delay_seconds ?? cfg.video_delay_seconds;
-  cfg.sync_offset_seconds = h.sync_offset_seconds ?? cfg.sync_offset_seconds;
-}).catch(() => {});
+function loadConfig() {
+  fetch("/health").then((r) => r.json()).then((h) => {
+    cfg.video_delay_seconds = h.video_delay_seconds ?? cfg.video_delay_seconds;
+    cfg.sync_offset_seconds = h.sync_offset_seconds ?? cfg.sync_offset_seconds;
+    cfg.hls_pdt_skew = h.hls_pdt_skew ?? cfg.hls_pdt_skew;
+  }).catch(() => {});
+}
+loadConfig();
+setInterval(loadConfig, 15000);
 startPlayer();
 connectWebSocket();
 requestAnimationFrame(tick);

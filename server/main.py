@@ -269,6 +269,7 @@ async def health() -> dict[str, Any]:
         "sync_subtitles": settings.sync_subtitles,
         "sync_offset_seconds": settings.sync_offset_seconds,
         "hls": bool(hls_muxer),
+        "hls_pdt_skew": hls_muxer.pdt_skew if hls_muxer else 0.0,
         "sync_stats": _sync_stats,
         "use_local_whisper": settings.use_local_whisper,
         "camera": settings.camera_device,

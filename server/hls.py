@@ -31,6 +31,7 @@ import os
 import shutil
 import time
 from array import array
+from datetime import datetime
 from pathlib import Path
 
 from config import settings
@@ -101,6 +102,9 @@ class HlsMuxer:
         self._tasks: list[asyncio.Task] = []
         # Línia de temps de l'àudio: mostra 0 = instant de contingut self._t0
         self._t0 = 0.0
+        self._start_mono = 0.0
+        self._start_wall = 0.0
+        self.pdt_skew = 0.0                # PROGRAM-DATE-TIME d'ffmpeg − hora real del contingut
         self._written = 0                  # mostres ja enviades a ffmpeg
         self._future = bytearray()         # àudio pendent a partir de self._written
         self._busy_until = 0               # final (en mostres) de l'últim doblatge col·locat
@@ -170,16 +174,43 @@ class HlsMuxer:
         loop = asyncio.get_running_loop()
         self._audio_out = os.fdopen(audio_w, "wb", buffering=0)
         self._audio_tr, _ = await loop.connect_write_pipe(asyncio.Protocol, self._audio_out)
-        self._t0 = time.time() - self.delay     # contingut que escrivim ara = fa D segons
-        self._tasks = [asyncio.create_task(self._video_loop()),
+        # Esperem el primer frame: així vídeo i àudio comencen junts a l'instant 0
+        for _ in range(200):
+            if self.buffer.get_delayed_frame() is not None:
+                break
+            await asyncio.sleep(0.05)
+        self._start_mono = time.monotonic()
+        self._start_wall = time.time()
+        self._t0 = self._start_wall - self.delay  # contingut que escrivim ara = fa D segons
+        self._tasks = [asyncio.create_task(self._measure_pdt_skew()),
+                       asyncio.create_task(self._video_loop()),
                        asyncio.create_task(self._audio_loop())]
         print(f"[hls] en marxa: {settings.hls_size} {settings.hls_fps} fps, retard {self.delay:.0f} s")
+
+    async def _measure_pdt_skew(self) -> None:
+        """ffmpeg posa l'hora (PROGRAM-DATE-TIME) quan escriu la capçalera, no quan
+        comença el flux: mesurem la diferència amb el primer segment i el client la resta."""
+        playlist = self.out_dir / "live.m3u8"
+        for _ in range(300):
+            await asyncio.sleep(0.2)
+            try:
+                text = playlist.read_text()
+            except OSError:
+                continue
+            if "#EXT-X-MEDIA-SEQUENCE:0" not in text:
+                continue
+            for line in text.splitlines():
+                if line.startswith("#EXT-X-PROGRAM-DATE-TIME:"):
+                    pdt = datetime.fromisoformat(line.split(":", 1)[1]).timestamp()
+                    self.pdt_skew = round(pdt - self._start_wall, 3)
+                    print(f"[hls] desfasament de l'hora del flux: {self.pdt_skew:+.2f} s (corregit)")
+                    return
 
     async def _video_loop(self) -> None:
         # Escrivim exactament els frames que toquen pel temps real passat (com l'àudio),
         # perquè el comptador de frames no derivi respecte de les mostres d'àudio.
         fps = settings.hls_fps
-        start = time.monotonic()
+        start = self._start_mono
         written = 0
         last = None
         while True:
@@ -194,7 +225,7 @@ class HlsMuxer:
             await asyncio.sleep(max(0.0, start + written / fps - time.monotonic()))
 
     async def _audio_loop(self) -> None:
-        start = time.monotonic()
+        start = self._start_mono
         while True:
             # Escrivim exactament les mostres que toquen pel temps real passat
             due = int((time.monotonic() - start) * RATE) - self._written
