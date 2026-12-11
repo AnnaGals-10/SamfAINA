@@ -76,13 +76,14 @@ async def mp3_to_pcm(audio: bytes) -> bytes:
     return out
 
 
-async def fit_duration(pcm: bytes, target_s: float) -> tuple[bytes, float]:
+async def fit_duration(pcm: bytes, target_s: float, allow_slow: bool = True) -> tuple[bytes, float]:
     """Accelera o alenteix el doblatge (sense canviar el to, filtre atempo)
     perquè duri el mateix que la frase original. Retorna (pcm, factor)."""
     dur = len(pcm) / BYTES_PER_S
-    if target_s < 0.8 or dur < 0.3:
+    if dur < 0.3 or (target_s < 0.8 and allow_slow):
         return pcm, 1.0
-    factor = min(settings.hls_fit_max, max(settings.hls_fit_min, dur / target_s))
+    lo = settings.hls_fit_min if allow_slow else 1.0
+    factor = min(settings.hls_fit_max, max(lo, dur / max(target_s, 0.1)))
     if abs(factor - 1) < 0.05:
         return pcm, 1.0
     proc = await asyncio.create_subprocess_exec(
@@ -118,17 +119,20 @@ class HlsMuxer:
         pcm = trim_trailing_silence(trim_leading_silence(await mp3_to_pcm(mp3)))
         if not pcm:
             return
+        # hls_audio_lead: la cadena d'àudio d'ffmpeg (pipe + AAC) endarrereix ~0,28 s
+        # el so respecte al vídeo (mesurat al navegador); el compensem aquí
+        target = int((start_ts + settings.sync_offset_seconds - settings.hls_audio_lead
+                      - self._t0) * RATE)
         factor = 1.0
         speech_s = None
         if end_ts is not None and settings.hls_fit_duration:
             # La frase inclou el silenci final que fa tancar-la el VAD: no compta
             speech_s = end_ts - start_ts - settings.silence_end_ms / 1000
             orig_s = len(pcm) / BYTES_PER_S
-            pcm, factor = await fit_duration(pcm, speech_s)
-        # hls_audio_lead: la cadena d'àudio d'ffmpeg (pipe + AAC) endarrereix ~0,28 s
-        # el so respecte al vídeo (mesurat al navegador); el compensem aquí
-        target = int((start_ts + settings.sync_offset_seconds - settings.hls_audio_lead
-                      - self._t0) * RATE)
+            # Si ha d'esperar que acabi el doblatge anterior, té menys temps: que acabi igualment
+            # amb la frase (i mai l'alentim si ja arriba tard)
+            wait = max(0, max(self._written, self._busy_until) - target) / RATE
+            pcm, factor = await fit_duration(pcm, speech_s - wait, allow_slow=wait < 0.05)
         pos = max(target, self._written, self._busy_until)  # mai al passat ni a sobre d'un altre
         late = (pos - target) / RATE
         rel = (pos - self._written) * 2
@@ -147,6 +151,7 @@ class HlsMuxer:
         shutil.rmtree(self.out_dir, ignore_errors=True)
         self.out_dir.mkdir(parents=True, exist_ok=True)
         audio_r, audio_w = os.pipe()
+        gop = max(1, round(settings.hls_fps * settings.hls_segment_seconds))  # 1 keyframe per segment
         cmd = [
             "ffmpeg", "-loglevel", "error", "-nostdin",
             # Rellotge fix (no wallclock): cada JPEG que escrivim és exactament 1/fps,
@@ -159,11 +164,11 @@ class HlsMuxer:
             "-map", "0:v", "-map", "1:a",
             "-vf", f"scale={settings.hls_size.replace('x', ':')}", "-r", str(settings.hls_fps),
             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-            "-g", str(settings.hls_fps), "-keyint_min", str(settings.hls_fps), "-sc_threshold", "0",
+            "-g", str(gop), "-keyint_min", str(gop), "-sc_threshold", "0",
             "-b:v", settings.hls_bitrate, "-maxrate", settings.hls_bitrate, "-bufsize", "2M",
             "-pix_fmt", "yuv420p",
             "-af", "aresample=async=1000", "-c:a", "aac", "-b:a", "64k", "-ar", "48000",
-            "-f", "hls", "-hls_time", "1", "-hls_list_size", "8",
+            "-f", "hls", "-hls_time", str(settings.hls_segment_seconds), "-hls_list_size", "12",
             "-hls_flags", "delete_segments+independent_segments+program_date_time+omit_endlist",
             "-hls_segment_filename", str(self.out_dir / "seg%05d.ts"),
             str(self.out_dir / "live.m3u8"),

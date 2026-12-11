@@ -102,7 +102,7 @@ class AinaClient:
         """Whisper. NOTA de la guia: no fer servir `verbose_json` (torna text buit)."""
         r = await self._post(
             "/audio/transcriptions", low=low,
-            data={"model": self._cfg.whisper_model, "language": language},
+            data={"model": self._cfg.whisper_model, "language": language, "temperature": "0"},
             files={"file": ("frase.wav", audio_wav, "audio/wav")},
         )
         return (r.json().get("text") or "").strip()

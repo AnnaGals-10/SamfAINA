@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import base64
 import time
 from dataclasses import dataclass
@@ -29,6 +30,15 @@ MATXA_CHARS_PER_S = 15.8  # velocitat de parla de Matxa a speed=1 (mesurat)
 HALLUCINATIONS = ("amara.org", "subtítulos realizados", "subtitulado por",
                   "subtítulos por la comunidad", "gracias por ver el vídeo",
                   "suscríbete al canal")
+# Frases curtes que Whisper s'inventa amb soroll o silenci (sobretot "Gracias."):
+# si la transcripció és NOMÉS això, la descartem.
+HALLUCINATION_EXACT = {"gracias", "muchas gracias", "gracias a todos", "adiós", "chao",
+                       "hasta luego", "hasta la próxima", "gracias por ver", "música",
+                       "aplausos", "risas", "silencio", "subtítulos", "mm", "eh", "ah"}
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"[^\wáéíóúüñ ]+", "", text.lower()).strip()
 
 
 @dataclass
@@ -100,7 +110,7 @@ class TranslationPipeline:
         if settings.use_local_whisper:
             return await asyncio.to_thread(self._fallback.transcribe, chunk.wav_bytes)
         text = await self._client.transcribe(chunk.wav_bytes, language="es", low=low)
-        if any(h in text.lower() for h in HALLUCINATIONS):
+        if any(h in text.lower() for h in HALLUCINATIONS) or _normalize(text) in HALLUCINATION_EXACT:
             print(f"[asr] descartat: {text!r}")
             return ""
         return text

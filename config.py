@@ -113,6 +113,7 @@ class Settings:
     hls_accent: str
     hls_audio_lead: float
     hls_fit_duration: bool
+    hls_segment_seconds: float
     hls_fit_min: float
     hls_fit_max: float
     sync_offset_seconds: float
@@ -175,6 +176,8 @@ settings = Settings(
     hls_audio_lead=float(os.getenv("HLS_AUDIO_LEAD", "0.28")),
     # Ajusta cada doblatge (atempo) a la durada exacta de la frase original
     hls_fit_duration=_get_bool("HLS_FIT_DURATION", True),
+    # Segments més curts = el mòbil va més a prop del directe (menys retard total)
+    hls_segment_seconds=float(os.getenv("HLS_SEGMENT_SECONDS", "0.5")),
     hls_fit_min=float(os.getenv("HLS_FIT_MIN", "0.8")),
     hls_fit_max=float(os.getenv("HLS_FIT_MAX", "1.4")),
     # Positiu = subtítol i veu surten més tard (si l'àudio s'avança al vídeo, puja-ho)
