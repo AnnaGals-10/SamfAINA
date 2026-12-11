@@ -4,6 +4,7 @@ import { TopBar } from "./components/TopBar";
 import { TranscriptPanel } from "./components/TranscriptPanel";
 import { VideoStage } from "./components/VideoStage";
 import { useStreamSession } from "./hooks/useStreamSession";
+import { useServerConfig } from "./services/serverConfig";
 import {
   buildPlainTextTranscript,
   buildSrtContent,
@@ -12,16 +13,21 @@ import type { HardwareSettings } from "./types/subtitle";
 
 export function App() {
   const [settings, setSettings] = useState<HardwareSettings>({
-    connectionMode: "mock",
+    connectionMode: "live",
     boardHost:
       typeof window !== "undefined" ? window.location.host : "127.0.0.1:8000",
     cameraSource: "CAM-01",
     resolution: "1080p · 60fps",
     dialect: "central",
     dubbingEnabled: false,
-    videoDelaySeconds: 3.0,
     autoScroll: false,
   });
+
+  // Retard del vídeo, HLS i correcció de rellotge: els decideix el servidor (`/health`)
+  const { config: serverConfig } = useServerConfig(
+    settings.boardHost,
+    settings.connectionMode === "live"
+  );
 
   const {
     hardwareStatus,
@@ -32,7 +38,7 @@ export function App() {
     liveCaption,
     audioPulse,
     clearHistory,
-  } = useStreamSession(settings);
+  } = useStreamSession(settings, serverConfig);
 
   const [subtitleFontSize, setSubtitleFontSize] = useState<number>(17);
   const [isTranscriptOpen, setIsTranscriptOpen] = useState<boolean>(false);
@@ -121,6 +127,12 @@ export function App() {
     []
   );
 
+  const handleSetSound = useCallback((on: boolean) => {
+    setSettings((prev) =>
+      prev.dubbingEnabled === on ? prev : { ...prev, dubbingEnabled: on }
+    );
+  }, []);
+
   const handleCopyTranscript = useCallback(async () => {
     if (history.length === 0) return;
     const text = buildPlainTextTranscript(history);
@@ -194,6 +206,8 @@ export function App() {
                 copiedRecently={copiedRecently}
                 audioPulse={audioPulse}
                 settings={settings}
+                serverConfig={serverConfig}
+                onSetSound={handleSetSound}
                 onToggleCaptions={toggleCaptions}
                 onToggleTranscript={() =>
                   setIsTranscriptOpen((prev) => !prev)

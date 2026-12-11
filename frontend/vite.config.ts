@@ -9,6 +9,10 @@ export default defineConfig({
     host: true,
     port: 5173,
     proxy: {
+      "/hls": {
+        target: "http://127.0.0.1:8000",
+        changeOrigin: true,
+      },
       "/video": {
         target: "http://127.0.0.1:8000",
         changeOrigin: true,

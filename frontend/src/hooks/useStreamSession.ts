@@ -3,6 +3,8 @@ import {
   INITIAL_TRANSCRIPT_HISTORY,
   MOCK_CATALAN_STREAM_PHRASES,
 } from "../data/mockCatalanPhrases";
+import { getPlayingTime } from "../services/playbackClock";
+import type { ServerConfig } from "../services/serverConfig";
 import {
   formatClockTimestamp,
   getTranscriptionWebSocketUrl,
@@ -16,6 +18,12 @@ import type {
 
 interface BackendSubtitlePayload {
   type?: string;
+  /** Mateix id per als parcials i el final d'una frase */
+  id?: number;
+  /** false = subtítol provisional (la frase encara s'està dient) */
+  final?: boolean;
+  /** Hora UNIX de l'inici de la frase (per sincronitzar amb el vídeo HLS) */
+  start_abs?: number;
   text_ca?: string;
   text_es?: string;
   accent?: string;
@@ -37,7 +45,19 @@ function getInitialLiveCaption(): LiveCaptionState {
   };
 }
 
-export function useStreamSession(settings: HardwareSettings) {
+export function useStreamSession(
+  settings: HardwareSettings,
+  serverConfig: ServerConfig
+) {
+  // Ref perquè el WebSocket sempre llegeixi la configuració actual sense reconnectar
+  const serverConfigRef = useRef<ServerConfig>(serverConfig);
+  serverConfigRef.current = serverConfig;
+  const pendingRef = useRef<BackendSubtitlePayload[]>([]);
+  // Igual per als ajustos: canviar d'accent o activar el so no ha de reconnectar
+  // (ni esborrar l'historial); les preferències s'envien a l'efecte de sota
+  const settingsRef = useRef<HardwareSettings>(settings);
+  settingsRef.current = settings;
+
   const [hardwareStatus, setHardwareStatus] =
     useState<HardwareStatus>("connected");
   const [captionsEnabled, setCaptionsEnabled] = useState<boolean>(true);
@@ -51,6 +71,9 @@ export function useStreamSession(settings: HardwareSettings) {
   const phraseStartRef = useRef<number>(20);
 
   const socketRef = useRef<WebSocket | null>(null);
+  const showMessageRef = useRef<((msg: BackendSubtitlePayload) => void) | null>(
+    null
+  );
   const audioQueueRef = useRef<{ b64: string; format: string }[]>([]);
   const isPlayingAudioRef = useRef<boolean>(false);
 
@@ -227,57 +250,89 @@ export function useStreamSession(settings: HardwareSettings) {
         ws.send(
           JSON.stringify({
             type: "preferences",
-            accent: settings.dialect,
-            dubbing: settings.dubbingEnabled,
+            accent: settingsRef.current.dialect,
+            // Amb HLS el doblatge ja va dins del vídeo: no cal l'àudio a part
+            dubbing: serverConfigRef.current.hls
+              ? false
+              : settingsRef.current.dubbingEnabled,
           })
         );
       };
 
+      // Mostra un subtítol: el provisional només a la pantalla; el final també a l'historial
+      const showMessage = (msg: BackendSubtitlePayload) => {
+        const wordsCa = msg.text_ca!.trim().split(/\s+/);
+        const textEs = msg.text_es?.trim() || "";
+        const wordsEs = textEs ? textEs.split(/\s+/) : [];
+        const startSec = msg.start_ts ?? 0;
+        const endSec = msg.end_ts ?? startSec + 3;
+        const clock = formatClockTimestamp(startSec);
+
+        setLiveCaption({
+          wordsCa,
+          activeWordIndex: Math.max(0, wordsCa.length - 1),
+          wordsEs,
+          activeWordIndexEs: Math.max(0, wordsEs.length - 1),
+          timestamp: clock,
+          startSeconds: startSec,
+        });
+        setAudioPulse(
+          Array.from({ length: 7 }, () => 0.35 + Math.random() * 0.65)
+        );
+        if (msg.final === false) return;
+
+        const entryId = msg.id !== undefined ? `ws-${msg.id}` : `ws-${Date.now()}`;
+        const entry: TranscriptEntry = {
+          id: entryId,
+          timestamp: clock,
+          startSeconds: startSec,
+          endSeconds: endSec,
+          textCa: msg.text_ca!,
+          textEs: textEs || undefined,
+          createdAtMs: Date.now(),
+        };
+        setHistory((prev) =>
+          prev.some((e) => e.id === entryId)
+            ? prev.map((e) => (e.id === entryId ? entry : e))
+            : [...prev, entry]
+        );
+
+        // Sense HLS, el doblatge arriba com a àudio a part (amb HLS ja va dins del vídeo)
+        if (
+          !serverConfigRef.current.hls &&
+          settingsRef.current.dubbingEnabled &&
+          msg.audio_b64
+        ) {
+          audioQueueRef.current.push({
+            b64: msg.audio_b64,
+            format: msg.audio_format || "mp3",
+          });
+          playNextAudio();
+        }
+      };
+      showMessageRef.current = showMessage;
+
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data) as BackendSubtitlePayload;
-          if (msg.type === "subtitle" && msg.text_ca) {
-            const wordsCa = msg.text_ca.trim().split(/\s+/);
-            const textEs = msg.text_es?.trim() || "";
-            const wordsEs = textEs ? textEs.split(/\s+/) : [];
-            const startSec = msg.start_ts ?? 0;
-            const endSec = msg.end_ts ?? startSec + 3;
-            const clock = formatClockTimestamp(startSec);
-
-            setLiveCaption({
-              wordsCa,
-              activeWordIndex: Math.max(0, wordsCa.length - 1),
-              wordsEs,
-              activeWordIndexEs: Math.max(0, wordsEs.length - 1),
-              timestamp: clock,
-              startSeconds: startSec,
-            });
-
-            setHistory((prev) => [
-              ...prev,
-              {
-                id: `ws-${Date.now()}-${prev.length}`,
-                timestamp: clock,
-                startSeconds: startSec,
-                endSeconds: endSec,
-                textCa: msg.text_ca!,
-                textEs: textEs || undefined,
-                createdAtMs: Date.now(),
-              },
-            ]);
-
-            setAudioPulse(
-              Array.from({ length: 7 }, () => 0.35 + Math.random() * 0.65)
-            );
-
-            if (settings.dubbingEnabled && msg.audio_b64) {
-              audioQueueRef.current.push({
-                b64: msg.audio_b64,
-                format: msg.audio_format || "mp3",
-              });
-              playNextAudio();
+          if (msg.type !== "subtitle" || !msg.text_ca) return;
+          if (!serverConfigRef.current.hls || msg.start_abs === undefined) {
+            showMessage(msg); // el servidor ja l'envia al moment just per al vídeo MJPEG
+            return;
+          }
+          // HLS: el retenim fins que el vídeo arribi a l'instant de la frase.
+          // Un parcial substitueix el pendent de la mateixa frase; el final, tots.
+          const pending = pendingRef.current;
+          if (msg.final === false) {
+            const i = pending.findIndex((m) => m.id === msg.id);
+            if (i >= 0) pending.splice(i, 1);
+          } else {
+            for (let i = pending.length - 1; i >= 0; i--) {
+              if (pending[i].id === msg.id) pending.splice(i, 1);
             }
           }
+          pending.push(msg);
+          pending.sort((x, y) => (x.start_abs ?? 0) - (y.start_abs ?? 0));
         } catch {
           // Ignorem trames mal formades
         }
@@ -296,21 +351,32 @@ export function useStreamSession(settings: HardwareSettings) {
 
     connect();
 
+    // Allibera els subtítols retinguts quan el vídeo HLS arriba al seu instant
+    const releaseTimer = window.setInterval(() => {
+      const pending = pendingRef.current;
+      const cfg = serverConfigRef.current;
+      const now = getPlayingTime();
+      while (pending.length) {
+        const msg = pending[0];
+        const due =
+          (msg.start_abs ?? 0) + cfg.video_delay_seconds + cfg.sync_offset_seconds;
+        if (now !== null && now < due) break;
+        pending.shift();
+        showMessageRef.current?.(msg);
+      }
+    }, 50);
+
     return () => {
       cancelled = true;
+      window.clearInterval(releaseTimer);
+      pendingRef.current = [];
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
       }
       socketRef.current?.close();
       socketRef.current = null;
     };
-  }, [
-    settings.connectionMode,
-    settings.boardHost,
-    settings.dialect,
-    settings.dubbingEnabled,
-    playNextAudio,
-  ]);
+  }, [settings.connectionMode, settings.boardHost, playNextAudio]);
 
   useEffect(() => {
     const ws = socketRef.current;
@@ -323,11 +389,16 @@ export function useStreamSession(settings: HardwareSettings) {
         JSON.stringify({
           type: "preferences",
           accent: settings.dialect,
-          dubbing: settings.dubbingEnabled,
+          dubbing: serverConfig.hls ? false : settings.dubbingEnabled,
         })
       );
     }
-  }, [settings.connectionMode, settings.dialect, settings.dubbingEnabled]);
+  }, [
+    settings.connectionMode,
+    settings.dialect,
+    settings.dubbingEnabled,
+    serverConfig.hls,
+  ]);
 
   return {
     hardwareStatus,

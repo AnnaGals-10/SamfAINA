@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
   Copy,
@@ -11,8 +11,11 @@ import {
   SlidersHorizontal,
   Subtitles,
   VideoOff,
+  VolumeX,
 } from "lucide-react";
-import { getCameraStreamUrl } from "../services/streamService";
+import type { ServerConfig } from "../services/serverConfig";
+import { getCameraStreamUrl, getHlsStreamUrl } from "../services/streamService";
+import { HlsVideo } from "./HlsVideo";
 import type {
   HardwareSettings,
   HardwareStatus,
@@ -30,6 +33,9 @@ interface VideoStageProps {
   copiedRecently: boolean;
   audioPulse: number[];
   settings: HardwareSettings;
+  serverConfig: ServerConfig;
+  /** Activa/desactiva el so del doblatge (amb HLS, el so del vídeo) */
+  onSetSound: (on: boolean) => void;
   onToggleCaptions: () => void;
   onToggleTranscript: () => void;
   onToggleFullscreen: () => void;
@@ -52,6 +58,8 @@ export function VideoStage({
   copiedRecently,
   audioPulse,
   settings,
+  serverConfig,
+  onSetSound,
   onToggleCaptions,
   onToggleTranscript,
   onToggleFullscreen,
@@ -70,7 +78,11 @@ export function VideoStage({
 
   useEffect(() => {
     setMjpegError(false);
-  }, [settings.connectionMode, settings.boardHost]);
+  }, [settings.connectionMode, settings.boardHost, serverConfig.hls]);
+
+  const handleVideoError = useCallback(() => setMjpegError(true), []);
+  const handleSoundBlocked = useCallback(() => onSetSound(false), [onSetSound]);
+  const useHls = isLiveMode && serverConfig.hls;
 
   useEffect(() => {
     if (!isMenuOpen) return;
@@ -146,7 +158,15 @@ export function VideoStage({
           }`}
         >
           {isConnected ? (
-            isLiveMode && !mjpegError ? (
+            useHls && !mjpegError ? (
+              <HlsVideo
+                src={getHlsStreamUrl(settings.boardHost)}
+                pdtSkew={serverConfig.hls_pdt_skew}
+                muted={!settings.dubbingEnabled}
+                onSoundBlocked={handleSoundBlocked}
+                onError={handleVideoError}
+              />
+            ) : isLiveMode && !mjpegError ? (
               <img
                 src={getCameraStreamUrl(settings.boardHost)}
                 alt="Senyal de vídeo en directe des de la placa"
@@ -180,7 +200,7 @@ export function VideoStage({
                     <div className="mt-2 h-7 w-22 rounded-t-full bg-gradient-to-b from-white/[0.07] to-transparent border-t border-white/10" />
                     {isLiveMode && mjpegError && (
                       <span className="mt-3 rounded-full bg-black/60 border border-white/10 px-2.5 py-1 font-mono-tech text-[10px] text-[#A1A1AA]">
-                        Esperant frames a /video...
+                        Esperant el vídeo de la placa...
                       </span>
                     )}
                   </div>
@@ -200,6 +220,18 @@ export function VideoStage({
                 </span>
               </p>
             </div>
+          )}
+
+          {/* Els mòbils no deixen sonar el vídeo sense un toc: botó per activar el doblatge */}
+          {isConnected && useHls && !mjpegError && !settings.dubbingEnabled && (
+            <button
+              type="button"
+              onClick={() => onSetSound(true)}
+              className="absolute left-1/2 top-1/2 z-20 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-full bg-[#EF4444] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_10px_30px_rgba(0,0,0,0.6)] transition active:scale-95 touch-manipulation"
+            >
+              <VolumeX className="h-4 w-4" />
+              <span>Toca per activar el doblatge</span>
+            </button>
           )}
 
           {/* Scrim suau inferior */}

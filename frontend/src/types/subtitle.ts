@@ -36,6 +36,5 @@ export interface HardwareSettings {
   resolution: "1080p · 60fps" | "720p · 30fps";
   dialect: CatalanDialect;
   dubbingEnabled: boolean;
-  videoDelaySeconds: number;
   autoScroll: boolean;
 }

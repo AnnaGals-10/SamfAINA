@@ -256,7 +256,7 @@ export function SettingsModal({
                   Doblatge en àudio (Matxa TTS)
                 </p>
                 <p className="text-[11px] text-[#71717A]">
-                  Reprodueix l'àudio sintetitzat rebut pel WebSocket
+                  Veu en català sincronitzada amb el vídeo
                 </p>
               </div>
               <input

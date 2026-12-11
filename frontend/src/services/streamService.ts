@@ -5,6 +5,19 @@ function isSameOriginHost(boardHost: string): boolean {
   return !clean || clean === window.location.host;
 }
 
+/** Base HTTP del backend ("" si la pàgina la serveix la mateixa placa). */
+export function getHttpBaseUrl(boardHost: string): string {
+  if (isSameOriginHost(boardHost)) return "";
+  const clean = boardHost.trim().replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const protocol = window.location.protocol === "https:" ? "https" : "http";
+  return `${protocol}://${clean}`;
+}
+
+/** URL de la llista HLS (`GET /hls/live.m3u8`): vídeo H.264 + doblatge al mateix flux. */
+export function getHlsStreamUrl(boardHost: string): string {
+  return `${getHttpBaseUrl(boardHost)}/hls/live.m3u8`;
+}
+
 /**
  * URL del flux MJPEG del backend (`GET /video` a server/main.py).
  */

@@ -217,6 +217,11 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="SamfAINA", version="0.2.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
 
+# App React dels companys, compilada (cd frontend && npm ci && npm run build)
+APP_DIST = FRONTEND_DIR / "dist"
+if (APP_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=APP_DIST / "assets"), name="app-assets")
+
 
 class TestSubtitleRequest(BaseModel):
     text_ca: str
@@ -228,8 +233,21 @@ class TestSubtitleRequest(BaseModel):
 
 @app.get("/")
 async def index() -> FileResponse:
-    # Amb HLS actiu, la pàgina principal (i el QR) ja és la versió HLS
+    """Pàgina principal (la del QR): l'app React compilada si hi és; si no, la
+    pàgina HLS senzilla (o la clàssica MJPEG sense HLS)."""
+    if (APP_DIST / "index.html").is_file():
+        return FileResponse(APP_DIST / "index.html", headers={"Cache-Control": "no-cache"})
     return FileResponse(FRONTEND_DIR / ("hls.html" if settings.hls_enabled else "classic.html"))
+
+
+@app.get("/icon.svg")
+async def app_icon() -> FileResponse:
+    return FileResponse(APP_DIST / "icon.svg")
+
+
+@app.get("/manifest.webmanifest")
+async def app_manifest() -> FileResponse:
+    return FileResponse(APP_DIST / "manifest.webmanifest", media_type="application/manifest+json")
 
 
 @app.get("/classic")
