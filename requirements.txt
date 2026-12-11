@@ -1,0 +1,17 @@
+# Servidor i API d'AINA Hack 2026 (compatible amb OpenAI)
+openai>=1.60.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+httpx>=0.28.0
+python-dotenv>=1.0.1
+websockets>=14.0
+python-multipart>=0.0.17
+
+# Captura d'àudio i vídeo (activar segons plataforma / UNO Q)
+# opencv-python-headless>=4.10.0
+# sounddevice>=0.5.0
+# numpy>=1.26.0
+# webrtcvad>=2.0.10
+
+# Pla B local (portàtil si cau l'API)
+# faster-whisper>=1.1.0

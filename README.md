@@ -1,1 +1,59 @@
 # SamfAINA
+
+Subtitulació i doblatge en directe al català amb selecció d'accent, executat sobre **Arduino UNO Q** i impulsat pels models del **Projecte AINA** (Whisper, SalamandraTA i Matxa TTS).
+
+## Funcionalitats principals
+- **Subtitulació i doblatge en temps real** des d'una webcam i un micròfon de solapa.
+- **Selector d'accent català** en directe: central, nord-occidental, valencià i balear (Matxa TTS).
+- **Accés multi-dispositiu sense instal·lar res**: qualsevol mòbil es connecta al navegador local de la UNO Q.
+- **Sincronització vídeo-subtítol** amb retard controlat del flux de vídeo.
+- **Exportació de subtítols en `.srt`** per a creadors de contingut.
+- **Pla B local** amb un model Whisper petit al portàtil en cas de caiguda de xarxa o API.
+
+## Estructura del repositori
+
+```text
+SamfAINA/
+├── .env.example          # Plantilla de configuració (copiar a .env)
+├── .gitignore            # Protegeix .env i fitxers temporals
+├── config.py             # Configuració única (API key, URL base Aina, models, accents)
+├── requirements.txt      # Dependències Python
+├── LICENSE               # Llicència MIT
+├── ai_pipeline/          # Bloc 1: Client Aina, VAD (2-4s), cua asíncrona i Pla B local
+├── server/               # Bloc 2: Servidor UNO Q (vídeo MJPEG amb retard + WebSocket)
+├── frontend/             # Bloc 3: Web mòbil responsive (vídeo, subtítols, accent, .srt)
+└── docs/                 # Bloc 4: Pitch, costos de maquinari i notes de demo
+```
+
+## Posada en marxa ràpida
+
+1. Crea l'entorn virtual i instal·la dependències:
+   ```bash
+   python -m venv .venv
+   # Windows: .venv\Scripts\activate  |  Linux/UNO Q: source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+2. Configura les claus sense pujar-les a Git:
+   ```bash
+   cp .env.example .env
+   # Edita .env amb AINA_API_KEY i AINA_BASE_URL
+   ```
+3. Arrenca el servidor:
+   ```bash
+   uvicorn server.main:app --host 0.0.0.0 --port 8000 --reload
+   ```
+4. Obre `http://<IP-DE-LA-UNO-Q>:8000` des de qualsevol mòbil connectat a la mateixa xarxa.
+
+## Impacte i cost del maquinari
+Vegeu el detall de costos, casos d'ús (persones sordes, creadors de contingut, normalització lingüística del català) i guió de presentació a [`docs/pitch.md`](docs/pitch.md).
+
+## Declaració d'IAs usades
+- **Models d'IA en producció (Projecte AINA):**
+  - **Whisper (castellà):** transcripció de veu a text (ASR).
+  - **SalamandraTA:** traducció automàtica del castellà al català.
+  - **Matxa TTS:** síntesi de veu en català amb selecció dialectal (central, nord-occidental, valencià i balear).
+- **Assistents de desenvolupament:**
+  - *Completar amb les eines usades durant la hackathon (ex. Claude Pro, Gemini / Antigravity) i per a quines tasques (arquitectura, codi, documentació).*
+
+## Llicència
+Aquest projecte es distribueix sota llicència MIT. Consulteu [`LICENSE`](LICENSE).

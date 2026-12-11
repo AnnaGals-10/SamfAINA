@@ -1,0 +1,39 @@
+# Secrets i variables d'entorn (MAI pujar a Git)
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Models locals / caché (Whisper Pla B)
+models/
+*.pt
+*.bin
+*.onnx
+
+# Fitxers multimèdia temporals i proves
+*.wav
+*.mp3
+*.ogg
+*.mp4
+*.mkv
+*.srt
+recordings/
+tmp/
+
+# IDE i sistema operatiu
+.vscode/*
+!.vscode/settings.json
+.idea/
+.DS_Store
+Thumbs.db
