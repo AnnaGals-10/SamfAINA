@@ -38,14 +38,22 @@ SamfAINA/
    cp .env.example .env
    # Edita .env amb AINA_API_KEY i AINA_BASE_URL
    ```
-3. Arrenca el servidor (a la UNO Q cal `ffmpeg` del sistema per a càmera i micro):
+3. Compila l'app del mòbil (React; el servidor la serveix a `/` si existeix `frontend/dist`):
    ```bash
-   python -m server.main
+   cd frontend && npm ci && npm run build && cd ..
+   ```
+4. Arrenca el servidor (a la UNO Q cal `ffmpeg` del sistema per a càmera i micro):
+   ```bash
+   HLS_ENABLED=true python -m server.main
    # o bé: uvicorn server.main:app --host 0.0.0.0 --port 8000
    ```
    En arrencar imprimeix la URL local i un QR al terminal (`GET /qr` el dona en PNG).
-4. Obre `http://<IP-DE-LA-UNO-Q>:8000` des de qualsevol mòbil connectat a la mateixa xarxa.
-   El primer toc a la pàgina activa l'àudio del doblatge (requisit dels navegadors mòbils).
+5. Obre `http://<IP-DE-LA-UNO-Q>:8000` des de qualsevol mòbil connectat a la mateixa xarxa.
+   El botó vermell activa el so del doblatge (requisit dels navegadors mòbils).
+   Altres pàgines: `/hls` (versió HLS senzilla) i `/classic` (MJPEG, sense HLS).
+
+Amb `HLS_ENABLED=true` el vídeo surt en HLS (H.264 + pista de doblatge al mateix flux) i
+l'app retén cada subtítol fins que el vídeo arriba al seu instant (`start_abs` + retard).
 
 ## Com funciona
 

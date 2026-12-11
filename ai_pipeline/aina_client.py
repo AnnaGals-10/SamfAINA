@@ -98,12 +98,13 @@ class AinaClient:
         r.raise_for_status()
         return [m["id"] for m in r.json()["data"]]
 
-    async def transcribe(self, audio_wav: bytes, language: str = "es", low: bool = False) -> str:
+    async def transcribe(self, audio_wav: bytes, language: str = "es", low: bool = False,
+                         filename: str = "frase.wav", mime: str = "audio/wav") -> str:
         """Whisper. NOTA de la guia: no fer servir `verbose_json` (torna text buit)."""
         r = await self._post(
             "/audio/transcriptions", low=low,
-            data={"model": self._cfg.whisper_model, "language": language},
-            files={"file": ("frase.wav", audio_wav, "audio/wav")},
+            data={"model": self._cfg.whisper_model, "language": language, "temperature": "0"},
+            files={"file": (filename, audio_wav, mime)},
         )
         return (r.json().get("text") or "").strip()
 
@@ -156,12 +157,12 @@ class AinaClient:
         }, low=low)
 
     async def synthesize(self, text_ca: str, accent: str | None = None, speed: float = 1.0,
-                         response_format: str | None = None) -> bytes:
+                         response_format: str | None = None, low: bool = False) -> bytes:
         """Matxa TTS: text en català -> àudio (el retorna directament, no un JSON)."""
         cleaned = text_ca.strip()
         if not cleaned:
             return b""
-        r = await self._post("/audio/speech", json={
+        r = await self._post("/audio/speech", low=low, json={
             "model": self._cfg.matxa_model,
             "voice": resolve_matxa_voice(accent),
             "input": cleaned,

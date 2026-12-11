@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import glob
 import os
+from pathlib import Path
 from dataclasses import dataclass
 from dotenv import load_dotenv
 
@@ -104,6 +105,27 @@ class Settings:
     partial_every_ms: int
     stale_seconds: float
     dubbing: bool
+    sync_subtitles: bool
+    hls_enabled: bool
+    hls_dir: str
+    hls_size: str
+    hls_fps: int
+    hls_bitrate: str
+    hls_accent: str
+    hls_audio_lead: float
+    hls_fit_duration: bool
+    diarization: bool
+    asr_upload_ogg: bool
+    diarization_model: str
+    diarization_threshold: float
+    diarization_max_speakers: int
+    diarization_min_seconds: float
+    hls_segment_seconds: float
+    hls_fit_min: float
+    hls_fit_max: float
+    sync_offset_seconds: float
+    dub_fit_speed: bool
+    dub_max_speed: float
 
 
 settings = Settings(
@@ -128,10 +150,12 @@ settings = Settings(
     ),
     use_local_whisper=_get_bool("USE_LOCAL_WHISPER", False),
     local_whisper_model=os.getenv("LOCAL_WHISPER_MODEL", "small"),
-    video_delay_seconds=float(os.getenv("VIDEO_DELAY_SECONDS", "3.0")),
+    # 8 s: dona temps a que la majoria de frases estiguin traduïdes i doblades
+    video_delay_seconds=float(os.getenv("VIDEO_DELAY_SECONDS", "8.0")),
     # Una frase amb menys veu que això és un cop o una tos; més llarga es talla
     audio_chunk_min_seconds=float(os.getenv("AUDIO_CHUNK_MIN_SECONDS", "0.3")),
-    audio_chunk_max_seconds=float(os.getenv("AUDIO_CHUNK_MAX_SECONDS", "8.0")),
+    # Frases de màx. 5 s: les llargues arribarien tard al vídeo retardat
+    audio_chunk_max_seconds=float(os.getenv("AUDIO_CHUNK_MAX_SECONDS", "4.0")),
     camera_index=int(os.getenv("CAMERA_INDEX", "0")),
     audio_sample_rate=int(os.getenv("AUDIO_SAMPLE_RATE", "16000")),
     host=os.getenv("HOST", "0.0.0.0"),
@@ -141,10 +165,40 @@ settings = Settings(
     video_framerate=int(os.getenv("VIDEO_FRAMERATE", "30")),
     # Receptor USB dels micros de solapa. El de la webcam: hw:CARD=B105,DEV=0
     mic_device=os.getenv("MIC_DEVICE", "hw:CARD=Device,DEV=0"),
-    silence_end_ms=int(os.getenv("SILENCE_END_MS", "700")),
+    silence_end_ms=int(os.getenv("SILENCE_END_MS", "500")),
     min_rms=int(os.getenv("MIN_RMS", "400")),
     partials=_get_bool("PARTIALS", True),
     partial_every_ms=int(os.getenv("PARTIAL_EVERY_MS", "1500")),
     stale_seconds=float(os.getenv("STALE_SECONDS", "15")),
     dubbing=_get_bool("DUBBING", True),
+    # Reté cada subtítol fins que la frase comença al vídeo retardat
+    sync_subtitles=_get_bool("SYNC_SUBTITLES", True),
+    # HLS: vídeo H.264 + pista de doblatge al mateix flux (GET /hls/live.m3u8, pàgina /hls)
+    hls_enabled=_get_bool("HLS_ENABLED", False),
+    hls_dir=os.getenv("HLS_DIR", "/dev/shm/samfaina-hls"),
+    hls_size=os.getenv("HLS_SIZE", "854x480"),
+    hls_fps=int(os.getenv("HLS_FPS", "25")),
+    hls_bitrate=os.getenv("HLS_BITRATE", "900k"),
+    hls_accent=os.getenv("HLS_ACCENT", "central"),
+    hls_audio_lead=float(os.getenv("HLS_AUDIO_LEAD", "0.28")),
+    # Ajusta cada doblatge (atempo) a la durada exacta de la frase original
+    hls_fit_duration=_get_bool("HLS_FIT_DURATION", True),
+    # Qui parla: empremta de veu per frase (models/…onnx, sherpa-onnx). Apagat per defecte.
+    diarization=_get_bool("DIARIZATION", False),
+    # Puja l'àudio a Whisper en OGG Vorbis en lloc de WAV (mesurat: ~0,6 s més ràpid)
+    asr_upload_ogg=_get_bool("ASR_UPLOAD_OGG", True),
+    diarization_model=os.getenv("DIARIZATION_MODEL", str(
+        Path(__file__).resolve().parent / "models" / "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx")),
+    diarization_threshold=float(os.getenv("DIARIZATION_THRESHOLD", "0.5")),
+    diarization_max_speakers=int(os.getenv("DIARIZATION_MAX_SPEAKERS", "4")),
+    diarization_min_seconds=float(os.getenv("DIARIZATION_MIN_SECONDS", "1.0")),
+    # Segments més curts = el mòbil va més a prop del directe (menys retard total)
+    hls_segment_seconds=float(os.getenv("HLS_SEGMENT_SECONDS", "1.0")),
+    hls_fit_min=float(os.getenv("HLS_FIT_MIN", "0.8")),
+    hls_fit_max=float(os.getenv("HLS_FIT_MAX", "1.4")),
+    # Positiu = subtítol i veu surten més tard (si l'àudio s'avança al vídeo, puja-ho)
+    sync_offset_seconds=float(os.getenv("SYNC_OFFSET_SECONDS", "0.5")),
+    # Accelera el doblatge si dura més que la frase original (paràmetre speed de Matxa)
+    dub_fit_speed=_get_bool("DUB_FIT_SPEED", True),
+    dub_max_speed=float(os.getenv("DUB_MAX_SPEED", "1.3")),
 )

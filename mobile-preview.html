@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="ca">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#050505">
+    <title>SamfAINA · vista mòbil</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #050505;
+        color: #fff;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+        -webkit-font-smoothing: antialiased;
+        --muted: #a1a1aa;
+        --line: rgba(255,255,255,.1);
+      }
+
+      * { box-sizing: border-box; }
+      body {
+        min-width: 320px;
+        min-height: 100vh;
+        min-height: 100dvh;
+        margin: 0;
+        background:
+          radial-gradient(75% 36% at 50% 0%, rgba(255,255,255,.075), transparent 100%),
+          #050505;
+      }
+
+      button { color: inherit; font: inherit; }
+      .app {
+        width: min(100%, 820px);
+        min-height: 100vh;
+        min-height: 100dvh;
+        margin: 0 auto;
+        padding: max(14px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+        display: flex;
+        flex-direction: column;
+      }
+
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding-bottom: 12px;
+      }
+      .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .logo {
+        width: 34px;
+        height: 34px;
+        flex: 0 0 auto;
+        display: grid;
+        place-items: center;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: #111114;
+      }
+      .logo svg { width: 18px; height: 18px; }
+      .brand-copy { min-width: 0; }
+      .brand-title { display: flex; align-items: center; gap: 7px; }
+      h1 { margin: 0; font-size: 16px; letter-spacing: -.04em; }
+      .demo-tag {
+        padding: 3px 6px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        color: var(--muted);
+        background: rgba(255,255,255,.04);
+        font: 9px ui-monospace, SFMono-Regular, Menlo, monospace;
+        letter-spacing: .08em;
+      }
+      .brand p { margin: 3px 0 0; color: #71717a; font-size: 11px; }
+      .status {
+        min-height: 31px;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 0 10px;
+        white-space: nowrap;
+        border: 1px solid var(--line);
+        border-radius: 99px;
+        background: #111114;
+        color: #d4d4d8;
+        font-size: 10px;
+      }
+      .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #fbbf24; }
+
+      main { flex: 1; display: flex; align-items: center; }
+      .player {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        overflow: hidden;
+        border: 1px solid rgba(255,255,255,.14);
+        border-radius: 16px;
+        background:
+          radial-gradient(ellipse at 29% 42%, rgba(255,255,255,.11), transparent 34%),
+          radial-gradient(ellipse at 76% 34%, rgba(161,161,170,.10), transparent 38%),
+          radial-gradient(ellipse at 50% 100%, rgba(255,255,255,.055), transparent 52%),
+          #09090c;
+        box-shadow: inset 0 1px rgba(255,255,255,.1), 0 24px 64px -16px #000;
+      }
+      .grid {
+        position: absolute;
+        inset: 0;
+        opacity: .14;
+        background-image: linear-gradient(rgba(255,255,255,.12) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.12) 1px, transparent 1px);
+        background-size: 42px 42px;
+        mask-image: linear-gradient(transparent, black 30%, black 70%, transparent);
+      }
+      .person { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; transform: translateY(-8px); }
+      .head {
+        width: clamp(54px, 17vw, 82px);
+        aspect-ratio: 1;
+        border: 1px solid rgba(255,255,255,.12);
+        border-radius: 50%;
+        background: radial-gradient(circle at 35% 25%, rgba(255,255,255,.16), rgba(255,255,255,.025) 70%);
+        box-shadow: 0 0 60px rgba(255,255,255,.05);
+      }
+      .shoulders {
+        width: clamp(100px, 34vw, 164px);
+        height: clamp(37px, 12vw, 58px);
+        margin-top: 6px;
+        border: 1px solid rgba(255,255,255,.1);
+        border-bottom: 0;
+        border-radius: 90px 90px 0 0;
+        background: linear-gradient(rgba(255,255,255,.075), transparent);
+      }
+      .video-top, .bottom-scrim { position: absolute; inset-inline: 0; pointer-events: none; }
+      .video-top { top: 0; display: flex; justify-content: space-between; padding: 12px; }
+      .camera-tag, .audio {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 8px;
+        border: 1px solid rgba(255,255,255,.11);
+        border-radius: 7px;
+        background: rgba(0,0,0,.4);
+        color: rgba(255,255,255,.85);
+        font: 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      .camera-tag i { width: 6px; height: 6px; border-radius: 50%; background: #71717a; }
+      .audio { height: 24px; align-items: end; gap: 2px; padding: 6px 8px; }
+      .audio i { width: 2px; height: 40%; border-radius: 2px; background: #ddd; }
+      .audio i:nth-child(2) { height: 80%; }
+      .audio i:nth-child(3) { height: 55%; }
+      .audio i:nth-child(4) { height: 100%; }
+      .audio i:nth-child(5) { height: 35%; }
+      .bottom-scrim { bottom: 0; height: 48%; background: linear-gradient(transparent, rgba(0,0,0,.84)); }
+      .captions {
+        position: absolute;
+        z-index: 1;
+        right: 12px;
+        bottom: 50px;
+        left: 12px;
+        text-align: center;
+        text-shadow: 0 2px 10px #000, 0 0 22px #000;
+        transition: opacity .2s;
+      }
+      .original { margin: 0 0 4px; color: rgba(255,255,255,.66); font-size: clamp(10px, 3vw, 13px); }
+      .translation { margin: 0; font-size: clamp(15px, 4.4vw, 18px); font-weight: 650; line-height: 1.3; letter-spacing: -.02em; }
+      .translation span { text-decoration: underline; text-decoration-color: rgba(255,255,255,.75); text-underline-offset: 4px; }
+      .controls {
+        position: absolute;
+        z-index: 2;
+        right: 8px;
+        bottom: 8px;
+        left: 8px;
+        display: flex;
+        justify-content: flex-end;
+        gap: 6px;
+      }
+      .control {
+        min-width: 34px;
+        height: 33px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 0 9px;
+        border: 1px solid rgba(255,255,255,.13);
+        border-radius: 9px;
+        background: rgba(0,0,0,.54);
+        backdrop-filter: blur(12px);
+        color: rgba(255,255,255,.82);
+        font-size: 11px;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .control svg { width: 15px; height: 15px; }
+      .control.active { border-color: rgba(255,255,255,.32); background: rgba(255,255,255,.15); color: #fff; }
+      .count { padding: 2px 4px; border-radius: 4px; background: rgba(255,255,255,.1); font: 10px ui-monospace, monospace; }
+      .helper { margin: 14px 2px 0; color: #71717a; text-align: center; font-size: 11px; }
+
+      .drawer-backdrop {
+        position: fixed;
+        z-index: 4;
+        inset: 0;
+        display: none;
+        justify-content: flex-end;
+        background: rgba(0,0,0,.65);
+        backdrop-filter: blur(2px);
+      }
+      .drawer-backdrop.open { display: flex; }
+      .drawer {
+        width: min(86vw, 360px);
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        padding-top: max(12px, env(safe-area-inset-top));
+        padding-bottom: max(12px, env(safe-area-inset-bottom));
+        border-left: 1px solid var(--line);
+        border-radius: 20px 0 0 20px;
+        background: linear-gradient(#151518, #0d0d10);
+        box-shadow: -20px 0 50px rgba(0,0,0,.6);
+      }
+      .drawer-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border-bottom: 1px solid rgba(255,255,255,.08); }
+      .drawer-head h2 { margin: 0; font-size: 14px; }
+      .close { width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 9px; background: rgba(255,255,255,.05); cursor: pointer; }
+      .entries { display: grid; align-content: start; gap: 8px; overflow: auto; padding: 12px; }
+      .entry { display: flex; gap: 10px; padding: 10px; border: 1px solid rgba(255,255,255,.07); border-radius: 12px; background: rgba(255,255,255,.025); }
+      .time { padding-top: 2px; color: #a1a1aa; font: 10px ui-monospace, monospace; }
+      .entry p { margin: 0; font-size: 13px; line-height: 1.4; }
+      .entry .es { margin-top: 3px; color: #a1a1aa; font-size: 11px; }
+
+      @media (max-width: 380px) {
+        .app { padding-inline: 12px; }
+        .status { gap: 5px; padding-inline: 8px; font-size: 9px; }
+        .controls { gap: 5px; }
+        .control { min-width: 32px; padding-inline: 7px; }
+      }
+      @media (min-width: 700px) {
+        .app { padding-inline: 24px; }
+        .player { border-radius: 18px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <rect x="3" y="9" width="2.2" height="6" rx="1.1" fill="#71717A"/>
+              <rect x="7.5" y="5" width="2.2" height="14" rx="1.1" fill="#E4E4E7"/>
+              <rect x="12" y="3" width="2.2" height="18" rx="1.1" fill="#FFF"/>
+              <rect x="16.5" y="7" width="2.2" height="10" rx="1.1" fill="#A1A1AA"/>
+            </svg>
+          </div>
+          <div class="brand-copy">
+            <div class="brand-title"><h1>SamfAINA</h1><span class="demo-tag">DEMO</span></div>
+            <p>Subtitulació en català</p>
+          </div>
+        </div>
+        <div class="status"><span class="status-dot"></span><span>CERCANT PLACA...</span></div>
+      </header>
+
+      <main>
+        <section class="player" aria-label="Vista prèvia del reproductor">
+          <div class="grid"></div>
+          <div class="person" aria-hidden="true"><div class="head"></div><div class="shoulders"></div></div>
+          <div class="video-top">
+            <div class="camera-tag"><i></i> CAM-01 · 1080p</div>
+            <div class="audio" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+          </div>
+          <div class="bottom-scrim"></div>
+          <div class="captions" id="captions">
+            <p class="original">Hola, ¿qué tal? Bienvenidos a la demostración.</p>
+            <p class="translation">Hola, <span>què tal?</span> Benvinguts a la demostració.</p>
+          </div>
+          <div class="controls">
+            <button class="control active" id="captionsButton" type="button" aria-pressed="true" title="Activar o desactivar subtítols">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h4M7 14h2m4-4h4m-4 4h2"/></svg>
+              <span>Captions</span>
+            </button>
+            <button class="control" id="transcriptButton" type="button" aria-expanded="false" title="Obrir registre">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v14H4zM9 5v14"/></svg>
+              <span>Registre</span><span class="count">3</span>
+            </button>
+            <button class="control" id="fullscreenButton" type="button" aria-label="Pantalla completa" title="Pantalla completa">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"/></svg>
+            </button>
+            <button class="control" id="settingsButton" type="button" aria-label="Ajustos" title="Ajustos">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.6.9l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.6-.9l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-1.9l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.6-.9l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.6.9l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1-.1 1.8Z"/></svg>
+            </button>
+          </div>
+        </section>
+      </main>
+      <p class="helper">Vista de demostració · la càmera real apareix en connectar la placa</p>
+    </div>
+
+    <div class="drawer-backdrop" id="drawer" aria-hidden="true">
+      <aside class="drawer" aria-label="Registre bilingüe">
+        <div class="drawer-head">
+          <h2>Registre <span class="count">3</span></h2>
+          <button class="close" id="closeDrawer" type="button" aria-label="Tancar registre">✕</button>
+        </div>
+        <div class="entries">
+          <article class="entry"><span class="time">00:12</span><div><p>Bon dia a tothom, comencem la demostració.</p><p class="es">Buenos días a todos, empezamos la demostración.</p></div></article>
+          <article class="entry"><span class="time">00:16</span><div><p>El sistema tradueix la veu en temps real.</p><p class="es">El sistema traduce la voz en tiempo real.</p></div></article>
+          <article class="entry"><span class="time">00:20</span><div><p>Hola, què tal? Benvinguts a la demostració.</p><p class="es">Hola, ¿qué tal? Bienvenidos a la demostración.</p></div></article>
+        </div>
+      </aside>
+    </div>
+
+    <script>
+      const captionsButton = document.getElementById("captionsButton");
+      const captions = document.getElementById("captions");
+      const drawer = document.getElementById("drawer");
+      const transcriptButton = document.getElementById("transcriptButton");
+
+      captionsButton.addEventListener("click", () => {
+        const enabled = captionsButton.getAttribute("aria-pressed") !== "true";
+        captionsButton.setAttribute("aria-pressed", String(enabled));
+        captionsButton.classList.toggle("active", enabled);
+        captions.style.opacity = enabled ? "1" : "0";
+      });
+
+      function setDrawerOpen(open) {
+        drawer.classList.toggle("open", open);
+        drawer.setAttribute("aria-hidden", String(!open));
+        transcriptButton.setAttribute("aria-expanded", String(open));
+      }
+      transcriptButton.addEventListener("click", () => setDrawerOpen(true));
+      document.getElementById("closeDrawer").addEventListener("click", () => setDrawerOpen(false));
+      drawer.addEventListener("click", (event) => {
+        if (event.target === drawer) setDrawerOpen(false);
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") setDrawerOpen(false);
+      });
+
+      document.getElementById("fullscreenButton").addEventListener("click", async () => {
+        const player = document.querySelector(".player");
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else if (player.requestFullscreen) await player.requestFullscreen();
+        } catch {
+          // La vista prèvia continua disponible si el navegador no permet pantalla completa.
+        }
+      });
+      document.getElementById("settingsButton").addEventListener("click", () => {
+        window.alert("Ajustos de placa i càmera · vista de demostració");
+      });
+    </script>
+  </body>
+</html>

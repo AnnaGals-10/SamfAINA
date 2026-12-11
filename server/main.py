@@ -9,6 +9,8 @@ I imprimeix la URL local amb un QR al terminal (GET /qr el dona en PNG).
 from __future__ import annotations
 
 import asyncio
+import wave
+import base64
 import io
 import os
 import socket
@@ -19,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import qrcode
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -27,7 +29,9 @@ from qrcode.image.pure import PyPNGImage
 
 from ai_pipeline.pipeline import PipelineResult, TranslationPipeline
 from config import VALID_ACCENTS, settings
+from ai_pipeline.audio_vad import AudioChunk
 from server.audio_capture import AudioCapture
+from server.hls import HlsMuxer
 from server.video_stream import CameraReader, DelayedVideoBuffer, mjpeg_generator
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -35,6 +39,7 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 STARTED_AT = time.time()  # els start_ts/end_ts del WS són segons des d'aquí (per al .srt)
 
 video_buffer = DelayedVideoBuffer(delay_seconds=settings.video_delay_seconds)
+hls_muxer = HlsMuxer(video_buffer) if settings.hls_enabled else None
 
 
 @dataclass
@@ -79,6 +84,8 @@ class ConnectionManager:
         end_ts: float = 0.0,
         phrase_id: int = 0,
         final: bool = True,
+        start_abs: float = 0.0,
+        speaker: int | None = None,
     ) -> None:
         dead: list[WebSocket] = []
         audio_map = audio_by_accent or {}
@@ -95,6 +102,8 @@ class ConnectionManager:
                 "audio_format": audio_format,
                 "start_ts": start_ts,
                 "end_ts": end_ts,
+                "start_abs": start_abs,  # hora real d'inici (per sincronitzar amb el rellotge HLS)
+                "speaker": speaker,      # 1, 2, 3... qui parla (null si DIARIZATION=false)
             }
             try:
                 await ws.send_json(payload)
@@ -107,14 +116,61 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 
-async def on_pipeline_result(r: PipelineResult) -> None:
+_sent_final: set[int] = set()   # frases el final de les quals ja s'ha enviat
+_sync_stats = {"a_temps": 0, "tard": 0}
+
+
+async def _send(r: PipelineResult) -> None:
     await manager.broadcast_subtitle(
         text_ca=r.text_ca, text_es=r.text_es, audio_by_accent=r.audio_by_accent,
         audio_format=r.audio_format, start_ts=round(r.start_ts - STARTED_AT, 2),
-        end_ts=round(r.end_ts - STARTED_AT, 2), phrase_id=r.phrase_id, final=r.final)
+        end_ts=round(r.end_ts - STARTED_AT, 2), phrase_id=r.phrase_id, final=r.final,
+        start_abs=round(r.start_ts, 3), speaker=r.speaker)
 
 
-pipeline = TranslationPipeline(on_result=on_pipeline_result, get_active_accents=manager.active_accents)
+async def _release_at(r: PipelineResult, when: float) -> None:
+    await asyncio.sleep(max(0.0, when - time.time()))
+    _sent_final.add(r.phrase_id)
+    await _send(r)
+
+
+async def on_pipeline_result(r: PipelineResult) -> None:
+    """SINCRONITZACIÓ: el vídeo va amb VIDEO_DELAY_SECONDS de retard. Cada frase
+    s'envia quan comença al vídeo retardat (inici + retard): així el subtítol i
+    la veu catalana arrenquen quan la persona comença a parlar a la pantalla.
+    Si una frase arriba tard, s'envia de seguida (i aquí sí que ajuden els parcials)."""
+    if hls_muxer and r.final and r.audio_by_accent.get(settings.hls_accent):
+        # HLS: el doblatge va a la pista d'àudio del flux, al seu instant
+        mp3 = base64.b64decode(r.audio_by_accent[settings.hls_accent])
+        asyncio.create_task(hls_muxer.add_dub(r.start_ts, mp3, r.phrase_id, r.end_ts))
+    if not settings.sync_subtitles:
+        await _send(r)
+        return
+    # + offset: la frase inclou 0,3 s de pre-roll i el vídeo arriba al mòbil amb
+    # una mica de latència (càmera + xarxa); sense això l'àudio s'avança
+    when = r.start_ts + settings.video_delay_seconds + settings.sync_offset_seconds
+    late = time.time() >= when
+    if not r.final:
+        # Parcial: només si la frase ja va tard al vídeo i encara no en tenim el final
+        if late and r.phrase_id not in _sent_final:
+            await _send(r)
+        return
+    _sync_stats["tard" if late else "a_temps"] += 1
+    print(f"[sync #{r.phrase_id}] {'TARD' if late else 'a temps'} "
+          f"({time.time() - r.start_ts:.1f} s des de l'inici, retard vídeo {settings.video_delay_seconds:.0f} s) "
+          f"total a temps {_sync_stats['a_temps']}/{sum(_sync_stats.values())}")
+    asyncio.create_task(_release_at(r, when))  # no bloqueja la frase següent
+
+
+def _accents_to_dub() -> set[str]:
+    """Accents dels mòbils amb doblatge + el de la pista HLS (si n'hi ha)."""
+    accents = manager.active_accents()
+    if hls_muxer:
+        accents.add(settings.hls_accent)
+    return accents
+
+
+pipeline = TranslationPipeline(on_result=on_pipeline_result, get_active_accents=_accents_to_dub)
 
 
 # ---- IP local i QR ------------------------------------------------------------
@@ -143,7 +199,11 @@ async def lifespan(_: FastAPI):
     camera = CameraReader(video_buffer)
     audio = AudioCapture(on_chunk=pipeline.enqueue_audio)
     await pipeline.start()
-    tasks = [asyncio.create_task(camera.run()), asyncio.create_task(audio.start())]
+    tasks = [asyncio.create_task(camera.run())]
+    if settings.mic_device != "none":  # MIC_DEVICE=none: sense micro (proves)
+        tasks.append(asyncio.create_task(audio.start()))
+    if hls_muxer:
+        await hls_muxer.start()
     print(f"\n  SamfAINA a punt: {PUBLIC_URL}\n")
     qr = qrcode.QRCode(border=1)
     qr.add_data(PUBLIC_URL)
@@ -151,6 +211,8 @@ async def lifespan(_: FastAPI):
     yield
     audio.stop()
     camera.stop()
+    if hls_muxer:
+        await hls_muxer.stop()
     for t in tasks:
         t.cancel()
     await pipeline.stop()
@@ -159,28 +221,88 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="SamfAINA", version="0.2.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
 
+# App React dels companys, compilada (cd frontend && npm ci && npm run build)
+APP_DIST = FRONTEND_DIR / "dist"
+if (APP_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=APP_DIST / "assets"), name="app-assets")
+
 
 class TestSubtitleRequest(BaseModel):
     text_ca: str
     text_es: str = ""
-    start_ts: float = 0.0
-    end_ts: float = 3.0
+    start_ts: float | None = None  # segons des de l'inici; per defecte, ara mateix
+    end_ts: float | None = None
     dub: bool = False  # True: també genera el doblatge amb Matxa (gasta quota)
 
 
 @app.get("/")
 async def index() -> FileResponse:
-    return FileResponse(FRONTEND_DIR / "index.html")
+    """Pàgina principal (la del QR): l'app React compilada si hi és; si no, la
+    pàgina HLS senzilla (o la clàssica MJPEG sense HLS)."""
+    if (APP_DIST / "index.html").is_file():
+        return FileResponse(APP_DIST / "index.html", headers={"Cache-Control": "no-cache"})
+    return FileResponse(FRONTEND_DIR / ("hls.html" if settings.hls_enabled else "classic.html"))
+
+
+def _app_build() -> str:
+    """Identificador de la versió compilada de l'app (el nom amb hash del JS)."""
+    assets = APP_DIST / "assets"
+    if not assets.is_dir():
+        return ""
+    return ",".join(sorted(p.name for p in assets.glob("index-*.js")))
+
+
+@app.get("/icon.svg")
+async def app_icon() -> FileResponse:
+    return FileResponse(APP_DIST / "icon.svg")
+
+
+@app.get("/manifest.webmanifest")
+async def app_manifest() -> FileResponse:
+    return FileResponse(APP_DIST / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/classic")
+async def classic_page() -> FileResponse:
+    """Pàgina MJPEG original (sense HLS)."""
+    return FileResponse(FRONTEND_DIR / "classic.html")
+
+
+@app.get("/hls")
+async def hls_page() -> FileResponse:
+    """Versió HLS: vídeo i doblatge al mateix flux (cal HLS_ENABLED=true)."""
+    return FileResponse(FRONTEND_DIR / "hls.html")
+
+
+@app.get("/hls/{name}")
+async def hls_file(name: str) -> Response:
+    if not hls_muxer or "/" in name or not (name.endswith(".m3u8") or name.endswith(".ts")):
+        return Response(status_code=404)
+    path = Path(settings.hls_dir) / name
+    if not path.exists():
+        return Response(status_code=404)
+    if name.endswith(".m3u8"):  # la llista canvia cada segon: mai a la memòria cau
+        return Response(path.read_bytes(), media_type="application/vnd.apple.mpegurl",
+                        headers={"Cache-Control": "no-cache, no-store"})
+    return FileResponse(path, media_type="video/mp2t")
 
 
 @app.get("/health")
 async def health() -> dict[str, Any]:
     return {
         "status": "ok",
+        "started_at": STARTED_AT,
         "url": PUBLIC_URL,
         "connected_clients": len(manager._clients),
         "active_accents": sorted(manager.active_accents()),
         "video_delay_seconds": settings.video_delay_seconds,
+        "sync_subtitles": settings.sync_subtitles,
+        "sync_offset_seconds": settings.sync_offset_seconds,
+        "hls": bool(hls_muxer),
+        "diarization": settings.diarization,
+        "hls_pdt_skew": hls_muxer.pdt_skew if hls_muxer else 0.0,
+        "app_build": _app_build(),  # canvia amb cada npm run build: l'app es recarrega sola
+        "sync_stats": _sync_stats,
         "use_local_whisper": settings.use_local_whisper,
         "camera": settings.camera_device,
         "mic": settings.mic_device,
@@ -225,15 +347,40 @@ _test_ids = iter(range(1_000_000, 10**9))
 @app.post("/api/test-subtitle")
 async def test_subtitle(body: TestSubtitleRequest) -> dict[str, str]:
     """Endpoint de proves per validar el frontend mòbil sense necessitat de càmera ni API."""
+    now = time.time()
+    start = STARTED_AT + body.start_ts if body.start_ts is not None else now
+    end = STARTED_AT + body.end_ts if body.end_ts is not None else start + 3.0
     result = PipelineResult(
         text_es=body.text_es, text_ca=body.text_ca, audio_by_accent={},
-        audio_format=settings.aina.tts_format, start_ts=STARTED_AT + body.start_ts,
-        end_ts=STARTED_AT + body.end_ts, phrase_id=next(_test_ids), final=True)
+        audio_format=settings.aina.tts_format, start_ts=start,
+        end_ts=end, phrase_id=next(_test_ids), final=True)
     if body.dub:
         await pipeline._out_queue.put(result)  # passa pel doblatge com una frase real
     else:
         await on_pipeline_result(result)
     return {"status": "sent"}
+
+
+@app.post("/api/test-audio")
+async def test_audio(request: Request) -> dict[str, str]:
+    """Proves sense micro: envia un WAV (16 kHz mono) com si fos una frase que
+    s'acaba de dir pel micro de solapa (passa per Whisper, traducció i doblatge)."""
+    wav = await request.body()
+    with wave.open(io.BytesIO(wav)) as w:
+        dur = w.getnframes() / w.getframerate()
+    now = time.time()
+    chunk = AudioChunk(wav_bytes=wav, start_ts=now - dur - settings.silence_end_ms / 1000,
+                       end_ts=now, phrase_id=next(_test_ids), final=True)
+    await pipeline.enqueue_audio(chunk)
+    return {"status": "queued", "phrase_id": str(chunk.phrase_id)}
+
+
+@app.post("/api/reset-speakers")
+async def reset_speakers() -> dict[str, str]:
+    """Oblida les persones reconegudes (p. ex. abans de començar la demo)."""
+    if pipeline._speakers is not None:
+        pipeline._speakers.reset()
+    return {"status": "ok"}
 
 
 @app.websocket("/ws")

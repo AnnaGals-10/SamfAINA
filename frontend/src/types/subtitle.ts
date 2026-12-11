@@ -1,0 +1,44 @@
+export type HardwareStatus = "connected" | "searching";
+
+export type ConnectionMode = "mock" | "live";
+
+export type CatalanDialect = "central" | "nord-occidental" | "valencia" | "balear";
+
+export interface BilingualPhrase {
+  textCa: string;
+  textEs: string;
+}
+
+export interface TranscriptEntry {
+  id: string;
+  timestamp: string;
+  startSeconds: number;
+  endSeconds: number;
+  textCa: string;
+  textEs?: string;
+  speaker?: string;
+  /** 1, 2, 3... qui parla (diarització al servidor) */
+  speakerId?: number;
+  createdAtMs: number;
+}
+
+export interface LiveCaptionState {
+  wordsCa: string[];
+  activeWordIndex: number;
+  wordsEs: string[];
+  activeWordIndexEs: number;
+  timestamp: string;
+  startSeconds: number;
+  /** Qui parla (si el servidor té DIARIZATION=true) */
+  speaker?: number;
+}
+
+export interface HardwareSettings {
+  connectionMode: ConnectionMode;
+  boardHost: string;
+  cameraSource: string;
+  resolution: "1080p · 60fps" | "720p · 30fps";
+  dialect: CatalanDialect;
+  dubbingEnabled: boolean;
+  autoScroll: boolean;
+}

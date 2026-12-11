@@ -33,14 +33,33 @@ const player = new Audio();
 const SILENCE_MP3 =
   "data:audio/mpeg;base64,SUQzBAAAAAAAIlRTU0UAAAAOAAADTGF2ZjYxLjcuMTAzAAAAAAAAAAAAAAD/80DEAAAAA0gAAAAATEFNRTMuMTAwVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQsRbAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQMSkAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//NCxKMAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//NAxKQAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/80LEowAAA0gAAAAAVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=";
 let audioUnlocked = false;
+
+// Botó visible sobre el vídeo mentre el so no estigui activat
+const soundBtn = document.createElement("button");
+soundBtn.id = "sound-btn";
+soundBtn.type = "button";
+soundBtn.textContent = "🔇 Toca per activar el so del doblatge";
+document.querySelector(".stage").appendChild(soundBtn);
+function updateSoundBtn() {
+  soundBtn.hidden = audioUnlocked || !dubbingToggle.checked;
+}
+
 function unlockAudio() {
   if (audioUnlocked) return;
-  audioUnlocked = true;
+  player.muted = false;
   player.src = SILENCE_MP3;
-  player.play().catch(() => { audioUnlocked = false; });
+  player.play()
+    .then(() => { audioUnlocked = true; updateSoundBtn(); })
+    .catch((e) => {
+      console.warn("No s'ha pogut activar l'àudio", e);
+      soundBtn.textContent = "⚠️ El so no s'ha activat: torna-hi a tocar";
+      updateSoundBtn();
+    });
 }
+soundBtn.addEventListener("click", unlockAudio);
 document.addEventListener("click", unlockAudio);
 document.addEventListener("touchend", unlockAudio);
+dubbingToggle.addEventListener("change", updateSoundBtn);
 
 function playNextAudio() {
   if (isPlayingAudio || audioQueue.length === 0) return;
@@ -48,8 +67,12 @@ function playNextAudio() {
   const { b64, format } = audioQueue.shift();
   const mime = format === "mp3" ? "audio/mpeg" : "audio/wav";
   player.src = `data:${mime};base64,${b64}`;
-  player.play().catch(() => {
+  player.play().catch((e) => {
     isPlayingAudio = false;
+    if (e && e.name === "NotAllowedError") {   // el navegador ha tornat a bloquejar el so
+      audioUnlocked = false;
+      updateSoundBtn();
+    }
   });
 }
 player.onended = () => {

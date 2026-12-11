@@ -12,3 +12,6 @@ httpx>=0.28.0
 
 # Pla B local (portàtil si cau l'API)
 # faster-whisper>=1.1.0
+numpy
+sherpa-onnx  # només per a DIARIZATION=true
+soundfile    # MP3 de Matxa i OGG per a Whisper sense llançar ffmpeg

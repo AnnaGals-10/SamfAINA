@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SamfAINA — Subtítols i doblatge en directe</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>SamfAINA</h1>
+    <span id="status-badge" class="badge offline">Desconnectat</span>
+  </header>
+
+  <main class="container">
+    <section class="stage">
+      <img id="video-feed" src="/video" alt="Vídeo en directe" />
+      <div id="subtitle-overlay" class="subtitle-box" aria-live="polite">
+        Esperant subtítols en català...
+      </div>
+    </section>
+
+    <section class="controls">
+      <label class="control">
+        <span>Doblatge (Matxa TTS)</span>
+        <input type="checkbox" id="dubbing-toggle" checked />
+      </label>
+
+      <label class="control">
+        <span>Accent català</span>
+        <select id="accent-select">
+          <option value="central">Català central</option>
+          <option value="nord-occidental">Nord-occidental</option>
+          <option value="valencia">Valencià</option>
+          <option value="balear">Balear</option>
+        </select>
+      </label>
+
+      <label class="control">
+        <span>Mida de la lletra</span>
+        <input type="range" id="font-size-range" min="16" max="36" value="22" />
+      </label>
+
+      <button id="download-srt-btn" type="button">Descarregar subtítols (.srt)</button>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
