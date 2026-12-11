@@ -9,6 +9,7 @@ I imprimeix la URL local amb un QR al terminal (GET /qr el dona en PNG).
 from __future__ import annotations
 
 import asyncio
+import wave
 import base64
 import io
 import os
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import qrcode
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -28,6 +29,7 @@ from qrcode.image.pure import PyPNGImage
 
 from ai_pipeline.pipeline import PipelineResult, TranslationPipeline
 from config import VALID_ACCENTS, settings
+from ai_pipeline.audio_vad import AudioChunk
 from server.audio_capture import AudioCapture
 from server.hls import HlsMuxer
 from server.video_stream import CameraReader, DelayedVideoBuffer, mjpeg_generator
@@ -357,6 +359,20 @@ async def test_subtitle(body: TestSubtitleRequest) -> dict[str, str]:
     else:
         await on_pipeline_result(result)
     return {"status": "sent"}
+
+
+@app.post("/api/test-audio")
+async def test_audio(request: Request) -> dict[str, str]:
+    """Proves sense micro: envia un WAV (16 kHz mono) com si fos una frase que
+    s'acaba de dir pel micro de solapa (passa per Whisper, traducció i doblatge)."""
+    wav = await request.body()
+    with wave.open(io.BytesIO(wav)) as w:
+        dur = w.getnframes() / w.getframerate()
+    now = time.time()
+    chunk = AudioChunk(wav_bytes=wav, start_ts=now - dur - settings.silence_end_ms / 1000,
+                       end_ts=now, phrase_id=next(_test_ids), final=True)
+    await pipeline.enqueue_audio(chunk)
+    return {"status": "queued", "phrase_id": str(chunk.phrase_id)}
 
 
 @app.post("/api/reset-speakers")

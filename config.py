@@ -115,6 +115,7 @@ class Settings:
     hls_audio_lead: float
     hls_fit_duration: bool
     diarization: bool
+    asr_upload_ogg: bool
     diarization_model: str
     diarization_threshold: float
     diarization_max_speakers: int
@@ -150,11 +151,11 @@ settings = Settings(
     use_local_whisper=_get_bool("USE_LOCAL_WHISPER", False),
     local_whisper_model=os.getenv("LOCAL_WHISPER_MODEL", "small"),
     # 8 s: dona temps a que la majoria de frases estiguin traduïdes i doblades
-    video_delay_seconds=float(os.getenv("VIDEO_DELAY_SECONDS", "8.0")),
+    video_delay_seconds=float(os.getenv("VIDEO_DELAY_SECONDS", "7.5")),
     # Una frase amb menys veu que això és un cop o una tos; més llarga es talla
     audio_chunk_min_seconds=float(os.getenv("AUDIO_CHUNK_MIN_SECONDS", "0.3")),
     # Frases de màx. 5 s: les llargues arribarien tard al vídeo retardat
-    audio_chunk_max_seconds=float(os.getenv("AUDIO_CHUNK_MAX_SECONDS", "5.0")),
+    audio_chunk_max_seconds=float(os.getenv("AUDIO_CHUNK_MAX_SECONDS", "4.0")),
     camera_index=int(os.getenv("CAMERA_INDEX", "0")),
     audio_sample_rate=int(os.getenv("AUDIO_SAMPLE_RATE", "16000")),
     host=os.getenv("HOST", "0.0.0.0"),
@@ -164,7 +165,7 @@ settings = Settings(
     video_framerate=int(os.getenv("VIDEO_FRAMERATE", "30")),
     # Receptor USB dels micros de solapa. El de la webcam: hw:CARD=B105,DEV=0
     mic_device=os.getenv("MIC_DEVICE", "hw:CARD=Device,DEV=0"),
-    silence_end_ms=int(os.getenv("SILENCE_END_MS", "700")),
+    silence_end_ms=int(os.getenv("SILENCE_END_MS", "500")),
     min_rms=int(os.getenv("MIN_RMS", "400")),
     partials=_get_bool("PARTIALS", True),
     partial_every_ms=int(os.getenv("PARTIAL_EVERY_MS", "1500")),
@@ -184,6 +185,8 @@ settings = Settings(
     hls_fit_duration=_get_bool("HLS_FIT_DURATION", True),
     # Qui parla: empremta de veu per frase (models/…onnx, sherpa-onnx). Apagat per defecte.
     diarization=_get_bool("DIARIZATION", False),
+    # Puja l'àudio a Whisper en OGG Vorbis en lloc de WAV (mesurat: ~0,6 s més ràpid)
+    asr_upload_ogg=_get_bool("ASR_UPLOAD_OGG", True),
     diarization_model=os.getenv("DIARIZATION_MODEL", str(
         Path(__file__).resolve().parent / "models" / "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx")),
     diarization_threshold=float(os.getenv("DIARIZATION_THRESHOLD", "0.6")),

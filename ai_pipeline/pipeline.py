@@ -22,6 +22,7 @@ from typing import Awaitable, Callable
 from ai_pipeline.aina_client import AinaClient, RateLimited, describe_error
 from ai_pipeline.audio_vad import AudioChunk
 from ai_pipeline.local_fallback import LocalWhisperFallback
+from ai_pipeline.audio_dsp import wav_to_ogg
 from config import resolve_matxa_voice, settings
 
 MATXA_CHARS_PER_S = 15.8  # velocitat de parla de Matxa a speed=1 (mesurat)
@@ -115,7 +116,13 @@ class TranslationPipeline:
     async def _transcribe(self, chunk: AudioChunk, low: bool = False) -> str:
         if settings.use_local_whisper:
             return await asyncio.to_thread(self._fallback.transcribe, chunk.wav_bytes)
-        text = await self._client.transcribe(chunk.wav_bytes, language="es", low=low)
+        if settings.asr_upload_ogg:
+            # OGG Vorbis: ~7 vegades menys bytes per la Wi-Fi; Whisper respon ~0,6 s abans
+            audio = await asyncio.to_thread(wav_to_ogg, chunk.wav_bytes)
+            text = await self._client.transcribe(audio, language="es", low=low,
+                                                 filename="frase.ogg", mime="audio/ogg")
+        else:
+            text = await self._client.transcribe(chunk.wav_bytes, language="es", low=low)
         if any(h in text.lower() for h in HALLUCINATIONS) or _normalize(text) in HALLUCINATION_EXACT:
             print(f"[asr] descartat: {text!r}")
             return ""

@@ -34,6 +34,7 @@ from array import array
 from datetime import datetime
 from pathlib import Path
 
+from ai_pipeline.audio_dsp import decode_to_pcm16, time_stretch_pcm16
 from config import settings
 from server.video_stream import DelayedVideoBuffer
 
@@ -68,16 +69,20 @@ def trim_trailing_silence(pcm: bytes, threshold: int = 300, keep_ms: int = 30) -
 
 
 async def mp3_to_pcm(audio: bytes) -> bytes:
-    """Descodifica el MP3 de Matxa a PCM 24 kHz mono 16 bits."""
-    proc = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", str(RATE),
-        "pipe:1", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
-    out, _ = await proc.communicate(audio)
-    return out
+    """Descodifica l'MP3 de Matxa a PCM 24 kHz mono 16 bits (en Python: ~50 ms;
+    amb un ffmpeg nou en trigava ~0,8 s, només d'arrencar-lo)."""
+    try:
+        return await asyncio.to_thread(decode_to_pcm16, audio, RATE)
+    except Exception:  # noqa: BLE001 — format estrany: ho provem amb ffmpeg
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", str(RATE),
+            "pipe:1", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+        out, _ = await proc.communicate(audio)
+        return out
 
 
 async def fit_duration(pcm: bytes, target_s: float, allow_slow: bool = True) -> tuple[bytes, float]:
-    """Accelera o alenteix el doblatge (sense canviar el to, filtre atempo)
+    """Accelera o alenteix el doblatge sense canviar el to (WSOLA, en Python)
     perquè duri el mateix que la frase original. Retorna (pcm, factor)."""
     dur = len(pcm) / BYTES_PER_S
     if dur < 0.3 or (target_s < 0.8 and allow_slow):
@@ -86,11 +91,7 @@ async def fit_duration(pcm: bytes, target_s: float, allow_slow: bool = True) -> 
     factor = min(settings.hls_fit_max, max(lo, dur / max(target_s, 0.1)))
     if abs(factor - 1) < 0.05:
         return pcm, 1.0
-    proc = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-v", "error", "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", "pipe:0",
-        "-af", f"atempo={factor:.3f}", "-f", "s16le", "-ar", str(RATE), "-ac", "1", "pipe:1",
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
-    out, _ = await proc.communicate(pcm)
+    out = await asyncio.to_thread(time_stretch_pcm16, pcm, RATE, factor)
     return (out or pcm), factor
 
 
@@ -141,7 +142,8 @@ class HlsMuxer:
         self._future[rel:rel + len(pcm)] = pcm
         self._busy_until = pos + len(pcm) // 2
         fit = f" (ajustat x{factor:.2f} des de {orig_s:.1f} s)" if factor != 1.0 else ""
-        print(f"[hls #{phrase_id}] doblatge de {len(pcm) / BYTES_PER_S:.1f} s{fit} a la pista"
+        print(f"[hls #{phrase_id}] llest +{time.time() - start_ts:.1f} s; "
+              f"doblatge de {len(pcm) / BYTES_PER_S:.1f} s{fit} a la pista"
               + (f" ({late:.1f} s tard)" if late > 0.05 else " (a temps)")
               + (f", acaba {(self._busy_until - target) / RATE - speech_s:+.1f} s respecte la frase"
                  if speech_s else ""))
