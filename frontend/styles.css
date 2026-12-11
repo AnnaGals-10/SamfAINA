@@ -128,3 +128,16 @@ button {
   opacity: 0.75;
   font-style: italic;
 }
+
+/* Botó per activar el so (els mòbils no deixen sonar àudio sense un toc) */
+#sound-btn {
+  position: absolute;
+  top: 0.75rem;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+#sound-btn[hidden] {
+  display: none;
+}
