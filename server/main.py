@@ -221,13 +221,20 @@ app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
 class TestSubtitleRequest(BaseModel):
     text_ca: str
     text_es: str = ""
-    start_ts: float = 0.0
-    end_ts: float = 3.0
+    start_ts: float | None = None  # segons des de l'inici; per defecte, ara mateix
+    end_ts: float | None = None
     dub: bool = False  # True: també genera el doblatge amb Matxa (gasta quota)
 
 
 @app.get("/")
 async def index() -> FileResponse:
+    # Amb HLS actiu, la pàgina principal (i el QR) ja és la versió HLS
+    return FileResponse(FRONTEND_DIR / ("hls.html" if settings.hls_enabled else "index.html"))
+
+
+@app.get("/classic")
+async def classic_page() -> FileResponse:
+    """Pàgina MJPEG original (sense HLS)."""
     return FileResponse(FRONTEND_DIR / "index.html")
 
 
@@ -307,10 +314,13 @@ _test_ids = iter(range(1_000_000, 10**9))
 @app.post("/api/test-subtitle")
 async def test_subtitle(body: TestSubtitleRequest) -> dict[str, str]:
     """Endpoint de proves per validar el frontend mòbil sense necessitat de càmera ni API."""
+    now = time.time()
+    start = STARTED_AT + body.start_ts if body.start_ts is not None else now
+    end = STARTED_AT + body.end_ts if body.end_ts is not None else start + 3.0
     result = PipelineResult(
         text_es=body.text_es, text_ca=body.text_ca, audio_by_accent={},
-        audio_format=settings.aina.tts_format, start_ts=STARTED_AT + body.start_ts,
-        end_ts=STARTED_AT + body.end_ts, phrase_id=next(_test_ids), final=True)
+        audio_format=settings.aina.tts_format, start_ts=start,
+        end_ts=end, phrase_id=next(_test_ids), final=True)
     if body.dub:
         await pipeline._out_queue.put(result)  # passa pel doblatge com una frase real
     else:
