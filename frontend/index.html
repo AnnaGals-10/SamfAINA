@@ -1,50 +1,35 @@
-<!DOCTYPE html>
-<html lang="ca">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SamfAINA — Subtítols i doblatge en directe</title>
-  <link rel="stylesheet" href="/static/styles.css" />
-</head>
-<body>
-  <header class="topbar">
-    <h1>SamfAINA</h1>
-    <span id="status-badge" class="badge offline">Desconnectat</span>
-  </header>
+<!doctype html>
+<html lang="ca" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#050505" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="SamfAINA" />
+    <meta
+      name="description"
+      content="Subtitulació en temps real en català des de càmera externa i placa."
+    />
 
-  <main class="container">
-    <section class="stage">
-      <img id="video-feed" src="/video" alt="Vídeo en directe" />
-      <div id="subtitle-overlay" class="subtitle-box" aria-live="polite">
-        Esperant subtítols en català...
-      </div>
-    </section>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./icon.svg" />
 
-    <section class="controls">
-      <label class="control">
-        <span>Doblatge (Matxa TTS)</span>
-        <input type="checkbox" id="dubbing-toggle" checked />
-      </label>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
 
-      <label class="control">
-        <span>Accent català</span>
-        <select id="accent-select">
-          <option value="central">Català central</option>
-          <option value="nord-occidental">Nord-occidental</option>
-          <option value="valencia">Valencià</option>
-          <option value="balear">Balear</option>
-        </select>
-      </label>
-
-      <label class="control">
-        <span>Mida de la lletra</span>
-        <input type="range" id="font-size-range" min="16" max="36" value="22" />
-      </label>
-
-      <button id="download-srt-btn" type="button">Descarregar subtítols (.srt)</button>
-    </section>
-  </main>
-
-  <script src="/static/app.js"></script>
-</body>
+    <title>SamfAINA · Subtitulació en català</title>
+  </head>
+  <body class="bg-[#050505] text-white antialiased selection:bg-[#EF4444]/30 selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>

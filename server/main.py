@@ -229,13 +229,13 @@ class TestSubtitleRequest(BaseModel):
 @app.get("/")
 async def index() -> FileResponse:
     # Amb HLS actiu, la pàgina principal (i el QR) ja és la versió HLS
-    return FileResponse(FRONTEND_DIR / ("hls.html" if settings.hls_enabled else "index.html"))
+    return FileResponse(FRONTEND_DIR / ("hls.html" if settings.hls_enabled else "classic.html"))
 
 
 @app.get("/classic")
 async def classic_page() -> FileResponse:
     """Pàgina MJPEG original (sense HLS)."""
-    return FileResponse(FRONTEND_DIR / "index.html")
+    return FileResponse(FRONTEND_DIR / "classic.html")
 
 
 @app.get("/hls")
