@@ -161,20 +161,17 @@ class TranslationPipeline:
                 text_es = await self._transcribe(chunk)
                 b = time.time()
                 speaker = None
-                if who is not None and text_es:
-                    try:
-                        emb, dt = await who
-                        speaker, sim = self._speakers.assign(emb)
-                        print(f"[diar #{chunk.phrase_id}] persona {speaker} "
-                              f"(similitud {sim:.2f}, {dt:.2f} s)")
-                    except Exception as exc:  # noqa: BLE001 — sense persona, la resta segueix
-                        print(f"[diar #{chunk.phrase_id}] error: {exc!r}")
+
                 if not text_es:
                     continue
                 text_ca = await self._client.translate(text_es, "es", "ca")
                 c = time.time()
                 if not text_ca:
                     continue
+                if who is not None:
+                    # Mai esperem l'empremta: si no és a punt, la frase va a l'última persona
+                    # (i l'empremta s'aprofita igualment per a les següents quan acabi)
+                    speaker = self._speaker_now(who, chunk.phrase_id)
                 print(f"[sub #{chunk.phrase_id}] {text_es!r} -> {text_ca!r} "
                       f"(asr {b - a:.2f} s, mt {c - b:.2f} s, +{c - chunk.start_ts:.1f} s)")
                 await self._out_queue.put(PipelineResult(
@@ -186,6 +183,21 @@ class TranslationPipeline:
                 print(f"[pipe] frase #{chunk.phrase_id} saltada: sense quota ({exc})")
             except Exception as exc:  # noqa: BLE001 — una frase fallida no atura la resta
                 print(f"[pipe] error #{chunk.phrase_id}: {describe_error(exc)}")
+
+    def _speaker_now(self, who: asyncio.Task, phrase_id: int) -> int:
+        tracker = self._speakers
+        if who.done() and not who.exception():
+            emb, dt = who.result()
+            speaker, sim = tracker.assign(emb)
+            print(f"[diar #{phrase_id}] persona {speaker} (similitud {sim:.2f}, {dt:.2f} s)")
+            return speaker
+
+        def _late(task: asyncio.Task) -> None:
+            if not task.cancelled() and not task.exception():
+                tracker.assign(task.result()[0])
+        who.add_done_callback(_late)
+        print(f"[diar #{phrase_id}] empremta encara no a punt: última persona")
+        return tracker.last_speaker()
 
     # ---- doblatge ajustat a la durada original -------------------------------------
     @staticmethod

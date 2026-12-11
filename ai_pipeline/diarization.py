@@ -10,6 +10,7 @@ Corre en un fil a part mentre Whisper transcriu, així no afegeix retard.
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 
@@ -26,7 +27,7 @@ class SpeakerTracker:
 
         self._extractor = sherpa_onnx.SpeakerEmbeddingExtractor(
             sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-                model=settings.diarization_model, num_threads=2))
+                model=settings.diarization_model, num_threads=1))  # 1 fil: no treu CPU al vídeo
         self._centroids: list[np.ndarray] = []   # una empremta mitjana per persona
         self._counts: list[int] = []
         self._last = 0
@@ -49,6 +50,10 @@ class SpeakerTracker:
         if speech_s < settings.diarization_min_seconds:
             return None, 0.0
         t0 = time.time()
+        try:  # prioritat baixa per a aquest fil: el vídeo (ffmpeg) i el servidor van primer
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 15)
+        except OSError:
+            pass
         with self._lock:  # el model no es comparteix entre fils
             emb = self._embed(pcm16, rate)
         return emb, time.time() - t0
@@ -74,6 +79,9 @@ class SpeakerTracker:
             speaker = len(self._centroids)
         self._last = speaker
         return speaker, best_sim
+
+    def last_speaker(self) -> int:
+        return self._last or 1
 
     def reset(self) -> None:
         with self._lock:
