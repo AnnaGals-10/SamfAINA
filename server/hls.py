@@ -105,12 +105,15 @@ class HlsMuxer:
         audio_r, audio_w = os.pipe()
         cmd = [
             "ffmpeg", "-loglevel", "error", "-nostdin",
-            "-thread_queue_size", "64", "-use_wallclock_as_timestamps", "1",
-            "-f", "mjpeg", "-i", "pipe:0",
-            "-thread_queue_size", "256", "-use_wallclock_as_timestamps", "1",
+            # Rellotge fix (no wallclock): cada JPEG que escrivim és exactament 1/fps,
+            # i cada mostra d'àudio 1/RATE. Com que els dos fluxos s'escriuen al
+            # ritme del temps real des del mateix instant, queden alineats sense jitter.
+            "-thread_queue_size", "64",
+            "-f", "mjpeg", "-framerate", str(settings.hls_fps), "-i", "pipe:0",
+            "-thread_queue_size", "256",
             "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", f"pipe:{audio_r}",
             "-map", "0:v", "-map", "1:a",
-            "-vf", f"scale={settings.hls_size.replace('x', ':')},fps={settings.hls_fps}",
+            "-vf", f"scale={settings.hls_size.replace('x', ':')}", "-r", str(settings.hls_fps),
             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
             "-g", str(settings.hls_fps), "-keyint_min", str(settings.hls_fps), "-sc_threshold", "0",
             "-b:v", settings.hls_bitrate, "-maxrate", settings.hls_bitrate, "-bufsize", "2M",
@@ -133,15 +136,22 @@ class HlsMuxer:
         print(f"[hls] en marxa: {settings.hls_size} {settings.hls_fps} fps, retard {self.delay:.0f} s")
 
     async def _video_loop(self) -> None:
-        interval = 1 / settings.hls_fps
-        nxt = time.monotonic()
+        # Escrivim exactament els frames que toquen pel temps real passat (com l'àudio),
+        # perquè el comptador de frames no derivi respecte de les mostres d'àudio.
+        fps = settings.hls_fps
+        start = time.monotonic()
+        written = 0
+        last = None
         while True:
-            frame = self.buffer.get_delayed_frame()
-            if frame is not None:
-                self._proc.stdin.write(frame)
+            due = int((time.monotonic() - start) * fps) + 1 - written
+            frame = self.buffer.get_delayed_frame() or last
+            if frame is not None and due > 0:
+                last = frame
+                for _ in range(due):
+                    self._proc.stdin.write(frame)
+                written += due
                 await self._proc.stdin.drain()
-            nxt += interval
-            await asyncio.sleep(max(0.0, nxt - time.monotonic()))
+            await asyncio.sleep(max(0.0, start + written / fps - time.monotonic()))
 
     async def _audio_loop(self) -> None:
         start = time.monotonic()
