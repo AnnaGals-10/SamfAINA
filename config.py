@@ -151,7 +151,7 @@ settings = Settings(
     use_local_whisper=_get_bool("USE_LOCAL_WHISPER", False),
     local_whisper_model=os.getenv("LOCAL_WHISPER_MODEL", "small"),
     # 8 s: dona temps a que la majoria de frases estiguin traduïdes i doblades
-    video_delay_seconds=float(os.getenv("VIDEO_DELAY_SECONDS", "7.5")),
+    video_delay_seconds=float(os.getenv("VIDEO_DELAY_SECONDS", "8.0")),
     # Una frase amb menys veu que això és un cop o una tos; més llarga es talla
     audio_chunk_min_seconds=float(os.getenv("AUDIO_CHUNK_MIN_SECONDS", "0.3")),
     # Frases de màx. 5 s: les llargues arribarien tard al vídeo retardat
