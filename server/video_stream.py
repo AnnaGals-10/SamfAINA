@@ -61,6 +61,13 @@ class CameraReader:
                       "-framerate", str(settings.video_framerate), "-i", self.device]
         cmd = ["ffmpeg", "-loglevel", "fatal", "-nostdin", *source,
                "-c", "copy", "-f", "mjpeg", "pipe:1"]
+        if not self.device.startswith("http"):
+            # Amb poca llum la Brio baixa els fps per exposar més: ho desactivem
+            # perquè el vídeo vagi sempre a 30 fps (si falla, no passa res)
+            ctl = await asyncio.create_subprocess_exec(
+                "v4l2-ctl", "-d", self.device, "-c", "exposure_dynamic_framerate=0",
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            await ctl.wait()
         while True:
             print(f"[cam] obrint {self.device}")
             self._proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE)

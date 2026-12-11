@@ -171,13 +171,13 @@ settings = Settings(
     hls_dir=os.getenv("HLS_DIR", "/dev/shm/samfaina-hls"),
     hls_size=os.getenv("HLS_SIZE", "854x480"),
     hls_fps=int(os.getenv("HLS_FPS", "25")),
-    hls_bitrate=os.getenv("HLS_BITRATE", "1200k"),
+    hls_bitrate=os.getenv("HLS_BITRATE", "900k"),
     hls_accent=os.getenv("HLS_ACCENT", "central"),
     hls_audio_lead=float(os.getenv("HLS_AUDIO_LEAD", "0.28")),
     # Ajusta cada doblatge (atempo) a la durada exacta de la frase original
     hls_fit_duration=_get_bool("HLS_FIT_DURATION", True),
     # Segments més curts = el mòbil va més a prop del directe (menys retard total)
-    hls_segment_seconds=float(os.getenv("HLS_SEGMENT_SECONDS", "0.5")),
+    hls_segment_seconds=float(os.getenv("HLS_SEGMENT_SECONDS", "1.0")),
     hls_fit_min=float(os.getenv("HLS_FIT_MIN", "0.8")),
     hls_fit_max=float(os.getenv("HLS_FIT_MAX", "1.4")),
     # Positiu = subtítol i veu surten més tard (si l'àudio s'avança al vídeo, puja-ho)

@@ -1,5 +1,5 @@
 import Hls from "hls.js";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { setPlayingTimeSource } from "../services/playbackClock";
 
 interface HlsVideoProps {
@@ -21,17 +21,21 @@ export function HlsVideo({ src, pdtSkew, muted, onSoundBlocked, onError }: HlsVi
   const hlsRef = useRef<Hls | null>(null);
   const skewRef = useRef(pdtSkew);
   skewRef.current = pdtSkew;
+  // Si el vídeo es queda encallat (Wi-Fi tallada, servidor reiniciat...), el tornem a carregar
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
 
     if (Hls.isSupported()) {
-      // ~1,5 s darrere del directe; si ens endarrerim, accelera una mica (fins a x1,1)
+      // ~3 s darrere del directe (marge per a la Wi-Fi). Si ens endarrerim, accelerem
+      // molt poc (x1,05, no es nota) en lloc de saltar; només saltem si anem 10 s tard.
       const hls = new Hls({
-        liveSyncDuration: 1.5,
-        liveMaxLatencyDuration: 5,
-        maxLiveSyncPlaybackRate: 1.1,
+        liveSyncDuration: 3,
+        liveMaxLatencyDuration: 10,
+        maxLiveSyncPlaybackRate: 1.05,
+        backBufferLength: 10,
       });
       hlsRef.current = hls;
       hls.loadSource(src);
@@ -54,6 +58,22 @@ export function HlsVideo({ src, pdtSkew, muted, onSoundBlocked, onError }: HlsVi
     }
     video.play().catch(() => {});
 
+    // Vigilant: si en 8 s el vídeo no ha avançat (i no està en pausa), recarreguem el reproductor
+    let lastTime = -1;
+    let stuckSince = Date.now();
+    const watchdog = window.setInterval(() => {
+      if (video.paused && video.readyState >= 2) {
+        stuckSince = Date.now();
+        return;
+      }
+      if (video.currentTime !== lastTime) {
+        lastTime = video.currentTime;
+        stuckSince = Date.now();
+      } else if (Date.now() - stuckSince > 8000) {
+        setReloadKey((k) => k + 1);
+      }
+    }, 1000);
+
     // Hora del contingut que es veu ara, segons el flux (PROGRAM-DATE-TIME)
     setPlayingTimeSource(() => {
       const hls = hlsRef.current;
@@ -67,13 +87,14 @@ export function HlsVideo({ src, pdtSkew, muted, onSoundBlocked, onError }: HlsVi
     });
 
     return () => {
+      window.clearInterval(watchdog);
       setPlayingTimeSource(null);
       hlsRef.current?.destroy();
       hlsRef.current = null;
       video.removeAttribute("src");
       video.load();
     };
-  }, [src, onError]);
+  }, [src, onError, reloadKey]);
 
   // Activar o treure el so (el doblatge va dins del vídeo)
   useEffect(() => {

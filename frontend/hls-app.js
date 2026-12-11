@@ -20,9 +20,9 @@ const subtitleHistory = [];
 // ---- Reproductor ----------------------------------------------------------------
 function startPlayer() {
   if (window.Hls && Hls.isSupported()) {             // Android / Chrome / escriptori
-    // Anem ~1,5 s darrere del directe (abans: 3 segments = 3 s). Si ens endarrerim,
-    // el reproductor accelera una mica (fins a x1,1) per tornar-hi sense salts.
-    hls = new Hls({ liveSyncDuration: 1.5, liveMaxLatencyDuration: 5, maxLiveSyncPlaybackRate: 1.1 });
+    // ~3 s darrere del directe (marge per a la Wi-Fi); si ens endarrerim, accelera
+    // molt poc (x1,05) en lloc de saltar; només salta si va 10 s tard.
+    hls = new Hls({ liveSyncDuration: 3, liveMaxLatencyDuration: 10, maxLiveSyncPlaybackRate: 1.05, backBufferLength: 10 });
     hls.loadSource(SRC);
     hls.attachMedia(video);
     hls.on(Hls.Events.ERROR, (_, d) => {
