@@ -105,6 +105,13 @@ class Settings:
     stale_seconds: float
     dubbing: bool
     sync_subtitles: bool
+    hls_enabled: bool
+    hls_dir: str
+    hls_size: str
+    hls_fps: int
+    hls_bitrate: str
+    hls_accent: str
+    hls_audio_lead: float
     sync_offset_seconds: float
     dub_fit_speed: bool
     dub_max_speed: float
@@ -155,6 +162,14 @@ settings = Settings(
     dubbing=_get_bool("DUBBING", True),
     # Reté cada subtítol fins que la frase comença al vídeo retardat
     sync_subtitles=_get_bool("SYNC_SUBTITLES", True),
+    # HLS: vídeo H.264 + pista de doblatge al mateix flux (GET /hls/live.m3u8, pàgina /hls)
+    hls_enabled=_get_bool("HLS_ENABLED", False),
+    hls_dir=os.getenv("HLS_DIR", "/dev/shm/samfaina-hls"),
+    hls_size=os.getenv("HLS_SIZE", "854x480"),
+    hls_fps=int(os.getenv("HLS_FPS", "25")),
+    hls_bitrate=os.getenv("HLS_BITRATE", "1200k"),
+    hls_accent=os.getenv("HLS_ACCENT", "central"),
+    hls_audio_lead=float(os.getenv("HLS_AUDIO_LEAD", "0.28")),
     # Positiu = subtítol i veu surten més tard (si l'àudio s'avança al vídeo, puja-ho)
     sync_offset_seconds=float(os.getenv("SYNC_OFFSET_SECONDS", "0.5")),
     # Accelera el doblatge si dura més que la frase original (paràmetre speed de Matxa)

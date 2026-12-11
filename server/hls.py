@@ -1,0 +1,168 @@
+"""HLS "com les teles": vídeo + pista d'àudio català en un mateix flux amb marques de temps.
+
+Per què: amb MJPEG el vídeo i el doblatge viatgen per camins separats i sense
+rellotge comú, i cada mòbil els desquadra diferent. A HLS (el de YouTube/Twitch)
+vídeo i àudio van dins els mateixos segments amb el mateix rellotge, i el
+reproductor del mòbil els manté sincronitzats; si la xarxa va malament, espera
+en lloc de saltar.
+
+Com:
+  DelayedVideoBuffer (frames de fa VIDEO_DELAY_SECONDS) --JPEG--> pipe:0 ─┐
+  Mesclador de doblatge (silenci + cada frase al seu instant) --PCM--> pipe:3 ─┤
+                                                                         ffmpeg
+          H.264 854x480 25 fps (libx264) + AAC ─► segments HLS d'1 s a /dev/shm
+
+Les dues entrades porten l'hora real d'escriptura (-use_wallclock_as_timestamps):
+el vídeo que escrivim ara és el de fa D segons, i l'àudio que escrivim ara també
+és el "de fa D segons", així que quadren. Cada doblatge es col·loca a la posició
+(inici de la frase + offset) del rellotge del contingut; si arriba tard, sona
+tan aviat com pot, sense trepitjar el doblatge anterior.
+
+Nota: l'encoder per hardware (qcom-venus, h264_v4l2m2m) no deixa fixar
+l'interval de fotogrames clau (amb -g ffmpeg peta), i HLS en necessita un a cada
+segment; per això fem servir libx264 a 854x480 (~1,3 nuclis de 4).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import os
+import shutil
+import time
+from array import array
+from pathlib import Path
+
+from config import settings
+from server.video_stream import DelayedVideoBuffer
+
+RATE = 24000            # Hz de la pista de doblatge (mono, 16 bits)
+CHUNK_S = 0.04          # escrivim l'àudio en trossos de 40 ms
+BYTES_PER_S = RATE * 2
+
+
+def trim_leading_silence(pcm: bytes, threshold: int = 300, keep_ms: int = 30) -> bytes:
+    """Matxa comença cada àudio amb ~200 ms de silenci: el traiem perquè la veu
+    arrenqui just quan la persona comença a parlar al vídeo."""
+    samples = array("h", pcm)
+    win = RATE // 100  # 10 ms
+    for i in range(0, len(samples) - win, win):
+        seg = samples[i:i + win]
+        if math.sqrt(sum(x * x for x in seg) / win) > threshold:
+            start = max(0, i - RATE * keep_ms // 1000)
+            return samples[start:].tobytes()
+    return pcm
+
+
+async def mp3_to_pcm(audio: bytes) -> bytes:
+    """Descodifica el MP3 de Matxa a PCM 24 kHz mono 16 bits."""
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", str(RATE),
+        "pipe:1", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+    out, _ = await proc.communicate(audio)
+    return out
+
+
+class HlsMuxer:
+    def __init__(self, buffer: DelayedVideoBuffer, out_dir: str = settings.hls_dir) -> None:
+        self.buffer = buffer
+        self.out_dir = Path(out_dir)
+        self.delay = settings.video_delay_seconds
+        self._proc: asyncio.subprocess.Process | None = None
+        self._tasks: list[asyncio.Task] = []
+        # Línia de temps de l'àudio: mostra 0 = instant de contingut self._t0
+        self._t0 = 0.0
+        self._written = 0                  # mostres ja enviades a ffmpeg
+        self._future = bytearray()         # àudio pendent a partir de self._written
+        self._busy_until = 0               # final (en mostres) de l'últim doblatge col·locat
+
+    # ---- doblatge ------------------------------------------------------------
+    async def add_dub(self, start_ts: float, mp3: bytes, phrase_id: int = 0) -> None:
+        """Col·loca el doblatge d'una frase al seu instant de la pista."""
+        if not self._proc or not mp3:
+            return
+        pcm = trim_leading_silence(await mp3_to_pcm(mp3))
+        if not pcm:
+            return
+        # hls_audio_lead: la cadena d'àudio d'ffmpeg (pipe + AAC) endarrereix ~0,28 s
+        # el so respecte al vídeo (mesurat al navegador); el compensem aquí
+        target = int((start_ts + settings.sync_offset_seconds - settings.hls_audio_lead
+                      - self._t0) * RATE)
+        pos = max(target, self._written, self._busy_until)  # mai al passat ni a sobre d'un altre
+        late = (pos - target) / RATE
+        rel = (pos - self._written) * 2
+        if len(self._future) < rel + len(pcm):
+            self._future.extend(bytes(rel + len(pcm) - len(self._future)))
+        self._future[rel:rel + len(pcm)] = pcm
+        self._busy_until = pos + len(pcm) // 2
+        print(f"[hls #{phrase_id}] doblatge de {len(pcm) / BYTES_PER_S:.1f} s a la pista"
+              + (f" ({late:.1f} s tard)" if late > 0.05 else " (a temps)"))
+
+    # ---- ffmpeg ---------------------------------------------------------------
+    async def start(self) -> None:
+        shutil.rmtree(self.out_dir, ignore_errors=True)
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        audio_r, audio_w = os.pipe()
+        cmd = [
+            "ffmpeg", "-loglevel", "error", "-nostdin",
+            "-thread_queue_size", "64", "-use_wallclock_as_timestamps", "1",
+            "-f", "mjpeg", "-i", "pipe:0",
+            "-thread_queue_size", "256", "-use_wallclock_as_timestamps", "1",
+            "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", f"pipe:{audio_r}",
+            "-map", "0:v", "-map", "1:a",
+            "-vf", f"scale={settings.hls_size.replace('x', ':')},fps={settings.hls_fps}",
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+            "-g", str(settings.hls_fps), "-keyint_min", str(settings.hls_fps), "-sc_threshold", "0",
+            "-b:v", settings.hls_bitrate, "-maxrate", settings.hls_bitrate, "-bufsize", "2M",
+            "-pix_fmt", "yuv420p",
+            "-af", "aresample=async=1000", "-c:a", "aac", "-b:a", "64k", "-ar", "48000",
+            "-f", "hls", "-hls_time", "1", "-hls_list_size", "8",
+            "-hls_flags", "delete_segments+independent_segments+program_date_time+omit_endlist",
+            "-hls_segment_filename", str(self.out_dir / "seg%05d.ts"),
+            str(self.out_dir / "live.m3u8"),
+        ]
+        self._proc = await asyncio.create_subprocess_exec(
+            *cmd, stdin=asyncio.subprocess.PIPE, pass_fds=(audio_r,))
+        os.close(audio_r)
+        loop = asyncio.get_running_loop()
+        self._audio_out = os.fdopen(audio_w, "wb", buffering=0)
+        self._audio_tr, _ = await loop.connect_write_pipe(asyncio.Protocol, self._audio_out)
+        self._t0 = time.time() - self.delay     # contingut que escrivim ara = fa D segons
+        self._tasks = [asyncio.create_task(self._video_loop()),
+                       asyncio.create_task(self._audio_loop())]
+        print(f"[hls] en marxa: {settings.hls_size} {settings.hls_fps} fps, retard {self.delay:.0f} s")
+
+    async def _video_loop(self) -> None:
+        interval = 1 / settings.hls_fps
+        nxt = time.monotonic()
+        while True:
+            frame = self.buffer.get_delayed_frame()
+            if frame is not None:
+                self._proc.stdin.write(frame)
+                await self._proc.stdin.drain()
+            nxt += interval
+            await asyncio.sleep(max(0.0, nxt - time.monotonic()))
+
+    async def _audio_loop(self) -> None:
+        start = time.monotonic()
+        while True:
+            # Escrivim exactament les mostres que toquen pel temps real passat
+            due = int((time.monotonic() - start) * RATE) - self._written
+            if due > 0:
+                n = due * 2
+                chunk = bytes(self._future[:n])
+                del self._future[:n]
+                if len(chunk) < n:
+                    chunk += bytes(n - len(chunk))      # silenci
+                self._audio_tr.write(chunk)
+                self._written += due
+            await asyncio.sleep(CHUNK_S)
+
+    async def stop(self) -> None:
+        if getattr(self, "_audio_tr", None):
+            self._audio_tr.close()
+        for t in self._tasks:
+            t.cancel()
+        if self._proc and self._proc.returncode is None:
+            self._proc.kill()
+            await self._proc.wait()

@@ -52,12 +52,15 @@ class CameraReader:
         self._proc: asyncio.subprocess.Process | None = None
 
     async def run(self) -> None:
-        cmd = [
-            "ffmpeg", "-loglevel", "fatal", "-nostdin",
-            "-f", "v4l2", "-input_format", "mjpeg",
-            "-video_size", settings.video_size, "-framerate", str(settings.video_framerate),
-            "-i", self.device, "-c", "copy", "-f", "mjpeg", "pipe:1",
-        ]
+        if self.device.startswith("http"):
+            # Per a proves: llegir el MJPEG d'un altre servidor (la càmera només admet un lector)
+            source = ["-f", "mpjpeg", "-i", self.device]
+        else:
+            source = ["-f", "v4l2", "-input_format", "mjpeg",
+                      "-video_size", settings.video_size,
+                      "-framerate", str(settings.video_framerate), "-i", self.device]
+        cmd = ["ffmpeg", "-loglevel", "fatal", "-nostdin", *source,
+               "-c", "copy", "-f", "mjpeg", "pipe:1"]
         while True:
             print(f"[cam] obrint {self.device}")
             self._proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE)

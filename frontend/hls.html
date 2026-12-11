@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SamfAINA — Directe HLS amb doblatge</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>SamfAINA <small style="opacity:.6;font-weight:400">HLS</small></h1>
+    <span id="status-badge" class="badge offline">Desconnectat</span>
+  </header>
+
+  <main class="container">
+    <section class="stage">
+      <!-- Vídeo + pista de doblatge en el mateix flux: el reproductor els sincronitza -->
+      <video id="video-feed" autoplay muted playsinline></video>
+      <div id="subtitle-overlay" class="subtitle-box" aria-live="polite">
+        Esperant subtítols en català...
+      </div>
+    </section>
+
+    <section class="controls">
+      <label class="control">
+        <span>Doblatge en català (dins del vídeo)</span>
+        <input type="checkbox" id="dubbing-toggle" />
+      </label>
+      <label class="control">
+        <span>Mida de la lletra</span>
+        <input type="range" id="font-size-range" min="16" max="36" value="22" />
+      </label>
+      <div class="control"><span>Retard respecte al directe</span><span id="latency">–</span></div>
+      <button id="download-srt-btn" type="button">Descarregar subtítols (.srt)</button>
+    </section>
+  </main>
+
+  <script src="/static/vendor/hls.min.js"></script>
+  <script src="/static/hls-app.js"></script>
+</body>
+</html>
