@@ -163,6 +163,8 @@ class TranslationPipeline:
         podem predir del text i fer UNA sola crida (màx. DUB_MAX_SPEED)."""
         if not settings.dub_fit_speed:
             return 1.0
+        if settings.hls_enabled and settings.hls_fit_duration:
+            return 1.0  # amb HLS, el servidor ajusta la durada real després (atempo)
         speech_s = result.end_ts - result.start_ts - settings.silence_end_ms / 1000
         dub_s = len(result.text_ca) / MATXA_CHARS_PER_S
         if speech_s < 0.8:

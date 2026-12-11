@@ -54,6 +54,18 @@ def trim_leading_silence(pcm: bytes, threshold: int = 300, keep_ms: int = 30) ->
     return pcm
 
 
+def trim_trailing_silence(pcm: bytes, threshold: int = 300, keep_ms: int = 30) -> bytes:
+    """Treu el silenci final de Matxa perquè la durada mesurada sigui només veu."""
+    samples = array("h", pcm)
+    win = RATE // 100
+    for i in range(len(samples) - win, 0, -win):
+        seg = samples[i:i + win]
+        if math.sqrt(sum(x * x for x in seg) / win) > threshold:
+            end = min(len(samples), i + win + RATE * keep_ms // 1000)
+            return samples[:end].tobytes()
+    return pcm
+
+
 async def mp3_to_pcm(audio: bytes) -> bytes:
     """Descodifica el MP3 de Matxa a PCM 24 kHz mono 16 bits."""
     proc = await asyncio.create_subprocess_exec(
@@ -61,6 +73,23 @@ async def mp3_to_pcm(audio: bytes) -> bytes:
         "pipe:1", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
     out, _ = await proc.communicate(audio)
     return out
+
+
+async def fit_duration(pcm: bytes, target_s: float) -> tuple[bytes, float]:
+    """Accelera o alenteix el doblatge (sense canviar el to, filtre atempo)
+    perquè duri el mateix que la frase original. Retorna (pcm, factor)."""
+    dur = len(pcm) / BYTES_PER_S
+    if target_s < 0.8 or dur < 0.3:
+        return pcm, 1.0
+    factor = min(settings.hls_fit_max, max(settings.hls_fit_min, dur / target_s))
+    if abs(factor - 1) < 0.05:
+        return pcm, 1.0
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-v", "error", "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", "pipe:0",
+        "-af", f"atempo={factor:.3f}", "-f", "s16le", "-ar", str(RATE), "-ac", "1", "pipe:1",
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+    out, _ = await proc.communicate(pcm)
+    return (out or pcm), factor
 
 
 class HlsMuxer:
@@ -77,13 +106,21 @@ class HlsMuxer:
         self._busy_until = 0               # final (en mostres) de l'últim doblatge col·locat
 
     # ---- doblatge ------------------------------------------------------------
-    async def add_dub(self, start_ts: float, mp3: bytes, phrase_id: int = 0) -> None:
+    async def add_dub(self, start_ts: float, mp3: bytes, phrase_id: int = 0,
+                      end_ts: float | None = None) -> None:
         """Col·loca el doblatge d'una frase al seu instant de la pista."""
         if not self._proc or not mp3:
             return
-        pcm = trim_leading_silence(await mp3_to_pcm(mp3))
+        pcm = trim_trailing_silence(trim_leading_silence(await mp3_to_pcm(mp3)))
         if not pcm:
             return
+        factor = 1.0
+        speech_s = None
+        if end_ts is not None and settings.hls_fit_duration:
+            # La frase inclou el silenci final que fa tancar-la el VAD: no compta
+            speech_s = end_ts - start_ts - settings.silence_end_ms / 1000
+            orig_s = len(pcm) / BYTES_PER_S
+            pcm, factor = await fit_duration(pcm, speech_s)
         # hls_audio_lead: la cadena d'àudio d'ffmpeg (pipe + AAC) endarrereix ~0,28 s
         # el so respecte al vídeo (mesurat al navegador); el compensem aquí
         target = int((start_ts + settings.sync_offset_seconds - settings.hls_audio_lead
@@ -95,8 +132,11 @@ class HlsMuxer:
             self._future.extend(bytes(rel + len(pcm) - len(self._future)))
         self._future[rel:rel + len(pcm)] = pcm
         self._busy_until = pos + len(pcm) // 2
-        print(f"[hls #{phrase_id}] doblatge de {len(pcm) / BYTES_PER_S:.1f} s a la pista"
-              + (f" ({late:.1f} s tard)" if late > 0.05 else " (a temps)"))
+        fit = f" (ajustat x{factor:.2f} des de {orig_s:.1f} s)" if factor != 1.0 else ""
+        print(f"[hls #{phrase_id}] doblatge de {len(pcm) / BYTES_PER_S:.1f} s{fit} a la pista"
+              + (f" ({late:.1f} s tard)" if late > 0.05 else " (a temps)")
+              + (f", acaba {(self._busy_until - target) / RATE - speech_s:+.1f} s respecte la frase"
+                 if speech_s else ""))
 
     # ---- ffmpeg ---------------------------------------------------------------
     async def start(self) -> None:

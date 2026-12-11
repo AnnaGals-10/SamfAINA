@@ -112,6 +112,9 @@ class Settings:
     hls_bitrate: str
     hls_accent: str
     hls_audio_lead: float
+    hls_fit_duration: bool
+    hls_fit_min: float
+    hls_fit_max: float
     sync_offset_seconds: float
     dub_fit_speed: bool
     dub_max_speed: float
@@ -170,6 +173,10 @@ settings = Settings(
     hls_bitrate=os.getenv("HLS_BITRATE", "1200k"),
     hls_accent=os.getenv("HLS_ACCENT", "central"),
     hls_audio_lead=float(os.getenv("HLS_AUDIO_LEAD", "0.28")),
+    # Ajusta cada doblatge (atempo) a la durada exacta de la frase original
+    hls_fit_duration=_get_bool("HLS_FIT_DURATION", True),
+    hls_fit_min=float(os.getenv("HLS_FIT_MIN", "0.8")),
+    hls_fit_max=float(os.getenv("HLS_FIT_MAX", "1.4")),
     # Positiu = subtítol i veu surten més tard (si l'àudio s'avança al vídeo, puja-ho)
     sync_offset_seconds=float(os.getenv("SYNC_OFFSET_SECONDS", "0.5")),
     # Accelera el doblatge si dura més que la frase original (paràmetre speed de Matxa)

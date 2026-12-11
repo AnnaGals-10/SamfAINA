@@ -138,7 +138,7 @@ async def on_pipeline_result(r: PipelineResult) -> None:
     if hls_muxer and r.final and r.audio_by_accent.get(settings.hls_accent):
         # HLS: el doblatge va a la pista d'àudio del flux, al seu instant
         mp3 = base64.b64decode(r.audio_by_accent[settings.hls_accent])
-        asyncio.create_task(hls_muxer.add_dub(r.start_ts, mp3, r.phrase_id))
+        asyncio.create_task(hls_muxer.add_dub(r.start_ts, mp3, r.phrase_id, r.end_ts))
     if not settings.sync_subtitles:
         await _send(r)
         return
