@@ -215,7 +215,7 @@ settings = Settings(
     # Rètols de context (lower thirds) amb ALIA-40b. Apagat per defecte.
     context_cards=_get_bool("CONTEXT_CARDS", False),
     context_model=os.getenv("CONTEXT_MODEL", "alia-40b"),
-    context_interval_s=float(os.getenv("CONTEXT_INTERVAL_S", "12")),
+    context_interval_s=float(os.getenv("CONTEXT_INTERVAL_S", "8")),
     context_window=int(os.getenv("CONTEXT_WINDOW", "3")),
     context_cooldown_s=float(os.getenv("CONTEXT_COOLDOWN_S", "18")),
     context_max_late_s=float(os.getenv("CONTEXT_MAX_LATE_S", "10")),

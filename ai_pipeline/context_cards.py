@@ -52,11 +52,14 @@ def _key_words(name: str) -> list[str]:
 
 
 def _is_proper_noun(nom: str, text: str) -> bool:
-    """Alguna paraula del nom surt en majúscula al fragment (i no és la primera
-    paraula de la frase): descarta coses genèriques com "experts"."""
-    names = {w for w in re.findall(r"\w+", nom) if w[:1].isupper()}
-    tokens = re.findall(r"\w+", text)
-    return any(t in names for t in tokens[1:])
+    """L'LLM l'escriu amb majúscula (nom propi) o surt en majúscula al fragment:
+    descarta coses genèriques com "experts" o "app" (Whisper a vegades no posa
+    majúscules als noms, per això n'hi ha prou amb una de les dues)."""
+    words = re.findall(r"\w+", nom)
+    if any(w[:1].isupper() for w in words):
+        return True
+    names = {w.lower() for w in words}
+    return any(t[:1].isupper() and t.lower() in names for t in re.findall(r"\w+", text)[1:])
 
 
 def extract_json(text: str) -> dict | None:
