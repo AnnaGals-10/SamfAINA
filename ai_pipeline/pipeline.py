@@ -29,6 +29,7 @@ if TYPE_CHECKING:  # només es carrega de debò si DIARIZATION=true
     from ai_pipeline.diarization import VoiceSegment
 
 SPLIT_HEADROOM = 10        # peticions lliures/min per partir una frase amb dues veus
+ENROLL_MIN_S = 2.0       # veu útil mínima per registrar una persona si s'acaba el temps
 SPLIT_MAX_WAIT_S = 4.0    # espera màxima per transcriure els dos trossos d'una frase partida
 SECOND_VOICE_ID = 500_000  # id del segon tros = id de la frase + això
 MATXA_CHARS_PER_S = 15.8  # velocitat de parla de Matxa a speed=1 (mesurat)
@@ -364,9 +365,11 @@ class TranslationPipeline:
         print(f"[diar #{chunk.phrase_id}] persona {speaker} (similitud {sim:.2f})")
         return [(chunk, text_es, speaker)]
 
-    async def enroll_speaker(self, seconds: float = 6.0, timeout: float = 30.0) -> int:
+    async def enroll_speaker(self, seconds: float = 4.0, timeout: float = 25.0) -> int:
         """Escolta el micro fins a tenir `seconds` de veu d'UNA persona i la registra.
-        Mentrestant les frases no se subtitulen."""
+        Mentrestant les frases no se subtitulen. Si s'acaba el temps però ja hi ha
+        prou veu per a una empremta (ENROLL_MIN_S), la registra igualment: amb el micro
+        de solapa lluny, el VAD trosseja la veu i abans no s'arribava mai als 6 s."""
         if self._speakers is None:
             raise RuntimeError("la diarització està apagada")
         if self._enroll_queue is not None:
@@ -374,14 +377,24 @@ class TranslationPipeline:
         self._enroll_queue = queue = asyncio.Queue()
         since = time.time() - 0.5  # el que ja s'estava dient abans no compta
         segments: list[VoiceSegment] = []
+        total = 0.0
         try:
-            async with asyncio.timeout(timeout):
-                while sum(s.speech_s for s in segments) < seconds:
-                    chunk = await queue.get()
-                    if chunk.start_ts < since:
-                        continue
-                    found = await self._analyze(chunk)
-                    segments += [s for s in found if s.embedding is not None]
+            try:
+                async with asyncio.timeout(timeout):
+                    while total < seconds:
+                        chunk = await queue.get()
+                        if chunk.start_ts < since:
+                            continue
+                        found = await self._analyze(chunk)
+                        segments += [s for s in found if s.embedding is not None]
+                        total = sum(s.speech_s for s in segments)
+                        print(f"[diar] registre: tros de {chunk.end_ts - chunk.start_ts:.1f} s, "
+                              f"veu útil {total:.1f}/{seconds:.0f} s")
+            except TimeoutError:
+                if total < ENROLL_MIN_S:
+                    print(f"[diar] registre fallit: només {total:.1f} s de veu útil "
+                          "(cal parlar a prop del micro de solapa)")
+                    raise
             return self._speakers.enroll(segments)
         finally:
             self._enroll_queue = None

@@ -93,7 +93,7 @@ function EnrollSpeakerButton({ boardHost }: { boardHost: string }) {
 
   const enroll = async () => {
     setBusy(true);
-    setMessage("Parla tu sol uns 10 segons, sense parar...");
+    setMessage("Parla tu sol, a prop del micro, uns 10 segons...");
     try {
       const res = await fetch(`${getHttpBaseUrl(boardHost)}/api/enroll-speaker`, {
         method: "POST",
