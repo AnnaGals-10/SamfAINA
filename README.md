@@ -49,6 +49,8 @@ SamfAINA/
    # o bé: uvicorn server.main:app --host 0.0.0.0 --port 8000
    ```
    En arrencar imprimeix la URL local i un QR al terminal (`GET /qr` el dona en PNG).
+   Per a la demo, `python scripts/qr_sheet.py` crea `tmp/qr_demo.html`, un full imprimible amb
+   dos QR (1. Wi-Fi, 2. web); cal omplir `WIFI_SSID`, `WIFI_PASSWORD` i `BOARD_IP` al `.env`.
 5. Obre `http://<IP-DE-LA-UNO-Q>:8000` des de qualsevol mòbil connectat a la mateixa xarxa.
    El botó vermell activa el so del doblatge (requisit dels navegadors mòbils).
    Altres pàgines: `/hls` (versió HLS senzilla) i `/classic` (MJPEG, sense HLS).
