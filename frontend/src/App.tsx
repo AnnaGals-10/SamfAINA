@@ -21,6 +21,7 @@ export function App() {
     dialect: "central",
     dubbingEnabled: false,
     autoScroll: false,
+    contextCardsEnabled: true,
   });
 
   // Retard del vídeo, HLS i correcció de rellotge: els decideix el servidor (`/health`)
@@ -38,6 +39,7 @@ export function App() {
     liveCaption,
     audioPulse,
     clearHistory,
+    contextCard,
   } = useStreamSession(settings, serverConfig);
 
   const [subtitleFontSize, setSubtitleFontSize] = useState<number>(17);
@@ -202,6 +204,7 @@ export function App() {
                 isFullscreen={isFullscreen}
                 transcriptCount={history.length}
                 liveCaption={liveCaption}
+                contextCard={contextCard}
                 subtitleFontSize={subtitleFontSize}
                 copiedRecently={copiedRecently}
                 audioPulse={audioPulse}

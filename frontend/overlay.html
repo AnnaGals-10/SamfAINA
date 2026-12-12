@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SamfAINA · Rètols (OBS)</title>
+  <!--
+    Font de navegador d'OBS: http://<placa>:8000/overlay  (fons transparent, 1920x1080)
+    Només mostra els rètols de context. El servidor els envia quan el vídeo
+    retardat arriba a la menció; si a OBS el vídeo va amb més retard (p. ex. el
+    flux HLS), afegeix-lo amb ?retard=SEGONS (ex: /overlay?retard=4).
+  -->
+  <style>
+    html, body { margin: 0; background: transparent; overflow: hidden; }
+    #card {
+      position: fixed; left: 4vw; bottom: 22vh; display: flex; max-width: 60vw;
+      font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+      border-radius: 6px; overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,.45);
+      opacity: 0;
+    }
+    #card .bar { width: 8px; background: #EF4444; flex-shrink: 0; }
+    #card .body { background: rgba(0,0,0,.72); padding: 14px 26px; }
+    #nom { color: #fff; font-weight: 800; font-size: 46px; line-height: 1.1; }
+    #desc { color: rgba(255,255,255,.85); font-size: 30px; line-height: 1.3; margin-top: 4px; }
+    #card.in { animation: in .45s cubic-bezier(.16,1,.3,1) forwards; }
+    #card.out { animation: out .4s ease-in forwards; }
+    @keyframes in {
+      from { opacity: 0; transform: translateX(-40px); clip-path: inset(0 100% 0 0); }
+      to { opacity: 1; transform: none; clip-path: inset(0 0 0 0); }
+    }
+    @keyframes out { from { opacity: 1; } to { opacity: 0; transform: translateX(-24px); } }
+  </style>
+</head>
+<body>
+  <div id="card"><span class="bar"></span><div class="body"><div id="nom"></div><div id="desc"></div></div></div>
+  <script>
+    const extra = parseFloat(new URLSearchParams(location.search).get("retard") || "0") * 1000;
+    const card = document.getElementById("card");
+    let timers = [];
+
+    function show(msg) {
+      timers.forEach(clearTimeout);
+      document.getElementById("nom").textContent = msg.nom;
+      document.getElementById("desc").textContent = msg.descripcio || "";
+      card.className = "";
+      void card.offsetWidth; // reinicia l'animació
+      card.className = "in";
+      const ms = (msg.duration || 6) * 1000;
+      timers = [setTimeout(() => { card.className = "out"; }, ms)];
+    }
+
+    function connect() {
+      const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+      ws.onopen = () => ws.send(JSON.stringify({ type: "preferences", dubbing: false }));
+      ws.onmessage = (e) => {
+        try {
+          const msg = JSON.parse(e.data);
+          if (msg.type === "context_card" && msg.nom) setTimeout(() => show(msg), extra);
+        } catch (_) { /* trama mal formada */ }
+      };
+      ws.onclose = () => setTimeout(connect, 2500);
+      ws.onerror = () => ws.close();
+    }
+    connect();
+  </script>
+</body>
+</html>

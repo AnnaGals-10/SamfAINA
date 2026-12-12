@@ -11,6 +11,7 @@ import {
   getTranscriptionWebSocketUrl,
 } from "../services/streamService";
 import type {
+  ContextCardState,
   HardwareSettings,
   HardwareStatus,
   LiveCaptionState,
@@ -34,6 +35,11 @@ interface BackendSubtitlePayload {
   audio_format?: string;
   start_ts?: number;
   end_ts?: number;
+  /** Rètol de context (type === "context_card") */
+  nom?: string;
+  descripcio?: string;
+  /** Segons que es veu el rètol */
+  duration?: number;
 }
 
 function getInitialLiveCaption(): LiveCaptionState {
@@ -83,6 +89,40 @@ export function useStreamSession(
   const [liveCaption, setLiveCaption] = useState<LiveCaptionState>(
     getInitialLiveCaption
   );
+
+  // Rètols de context: es retenen fins a l'instant de la menció al vídeo (com els subtítols)
+  const [contextCard, setContextCard] = useState<ContextCardState | null>(null);
+  const cardPendingRef = useRef<BackendSubtitlePayload[]>([]);
+  const cardTimersRef = useRef<number[]>([]);
+  const clearCardTimers = () => {
+    cardTimersRef.current.forEach((t) => window.clearTimeout(t));
+    cardTimersRef.current = [];
+  };
+  const showCard = useCallback((msg: BackendSubtitlePayload) => {
+    if (!settingsRef.current.contextCardsEnabled || !msg.nom) return;
+    clearCardTimers();
+    const id = msg.id ?? Date.now();
+    setContextCard({ id, nom: msg.nom, descripcio: msg.descripcio ?? "", visible: true });
+    const ms = Math.max(2, msg.duration ?? 6) * 1000;
+    cardTimersRef.current.push(
+      window.setTimeout(
+        () => setContextCard((c) => (c && c.id === id ? { ...c, visible: false } : c)),
+        ms
+      ),
+      window.setTimeout(
+        () => setContextCard((c) => (c && c.id === id ? null : c)),
+        ms + 450
+      )
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!settings.contextCardsEnabled) {
+      clearCardTimers();
+      cardPendingRef.current = [];
+      setContextCard(null);
+    }
+  }, [settings.contextCardsEnabled]);
 
   const [audioPulse, setAudioPulse] = useState<number[]>([
     0.35, 0.72, 0.55, 0.88, 0.42, 0.65, 0.3,
@@ -321,6 +361,17 @@ export function useStreamSession(
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data) as BackendSubtitlePayload;
+          if (msg.type === "context_card") {
+            if (!serverConfigRef.current.hls || msg.start_abs === undefined) {
+              showCard(msg); // el servidor ja l'envia al moment just per al vídeo MJPEG
+            } else {
+              cardPendingRef.current.push(msg);
+              cardPendingRef.current.sort(
+                (x, y) => (x.start_abs ?? 0) - (y.start_abs ?? 0)
+              );
+            }
+            return;
+          }
           if (msg.type !== "subtitle" || !msg.text_ca) return;
           if (!serverConfigRef.current.hls || msg.start_abs === undefined) {
             showMessage(msg); // el servidor ja l'envia al moment just per al vídeo MJPEG
@@ -370,19 +421,32 @@ export function useStreamSession(
         pending.shift();
         showMessageRef.current?.(msg);
       }
+      // Rètols: mateix rellotge; si ja fa més de 10 s de la menció, es descarta
+      const cards = cardPendingRef.current;
+      while (cards.length) {
+        const card = cards[0];
+        const due =
+          (card.start_abs ?? 0) + cfg.video_delay_seconds + cfg.sync_offset_seconds;
+        if (now !== null && now < due) break;
+        cards.shift();
+        if (now === null || now - due <= 10) showCard(card);
+      }
     }, 50);
 
     return () => {
       cancelled = true;
       window.clearInterval(releaseTimer);
       pendingRef.current = [];
+      cardPendingRef.current = [];
+      clearCardTimers();
+      setContextCard(null);
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
       }
       socketRef.current?.close();
       socketRef.current = null;
     };
-  }, [settings.connectionMode, settings.boardHost, playNextAudio]);
+  }, [settings.connectionMode, settings.boardHost, playNextAudio, showCard]);
 
   useEffect(() => {
     const ws = socketRef.current;
@@ -415,5 +479,6 @@ export function useStreamSession(
     liveCaption,
     audioPulse,
     clearHistory,
+    contextCard,
   };
 }

@@ -134,6 +134,38 @@
   }
 }
 
+@keyframes lower-third-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-24px, 0, 0);
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes lower-third-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-16px, 0, 0);
+  }
+}
+
+.animate-lower-third-in {
+  animation: lower-third-in 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-lower-third-out {
+  animation: lower-third-out 0.4s ease-in forwards;
+}
+
 .animate-ambient-subtle {
   animation: ambient-subtle 7s ease-in-out infinite;
 }

@@ -126,6 +126,16 @@ class Settings:
     sync_offset_seconds: float
     dub_fit_speed: bool
     dub_max_speed: float
+    context_cards: bool
+    context_model: str
+    context_interval_s: float
+    context_window: int
+    context_cooldown_s: float
+    context_max_late_s: float
+    context_display_s: float
+    context_timeout_s: float
+    context_exclude: tuple[str, ...]
+    context_log: str
 
 
 settings = Settings(
@@ -201,4 +211,20 @@ settings = Settings(
     # Accelera el doblatge si dura més que la frase original (paràmetre speed de Matxa)
     dub_fit_speed=_get_bool("DUB_FIT_SPEED", True),
     dub_max_speed=float(os.getenv("DUB_MAX_SPEED", "1.3")),
+    # Rètols de context (lower thirds) amb ALIA-40b. Apagat per defecte.
+    context_cards=_get_bool("CONTEXT_CARDS", False),
+    context_model=os.getenv("CONTEXT_MODEL", "alia-40b"),
+    context_interval_s=float(os.getenv("CONTEXT_INTERVAL_S", "12")),
+    context_window=int(os.getenv("CONTEXT_WINDOW", "3")),
+    context_cooldown_s=float(os.getenv("CONTEXT_COOLDOWN_S", "18")),
+    context_max_late_s=float(os.getenv("CONTEXT_MAX_LATE_S", "10")),
+    context_display_s=float(os.getenv("CONTEXT_DISPLAY_S", "6")),
+    context_timeout_s=float(os.getenv("CONTEXT_TIMEOUT_S", "8")),
+    # Entitats que mai tenen rètol (minúscules, separades per comes)
+    context_exclude=tuple(x.strip().lower() for x in os.getenv(
+        "CONTEXT_EXCLUDE",
+        "espanya,españa,europa,catalunya,barcelona,madrid,frança,alemanya,itàlia,"
+        "portugal,estats units,eeuu,món,terra,unió europea,ue,ainahack,aina,samfaina",
+    ).split(",") if x.strip()),
+    context_log=os.getenv("CONTEXT_LOG", str(Path(__file__).resolve().parent / "context_cards.log")),
 )

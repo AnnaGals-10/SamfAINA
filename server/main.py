@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from qrcode.image.pure import PyPNGImage
 
+from ai_pipeline.context_cards import ContextCard, ContextCardWorker
 from ai_pipeline.pipeline import PipelineResult, TranslationPipeline
 from config import VALID_ACCENTS, settings
 from ai_pipeline.audio_vad import AudioChunk
@@ -112,6 +113,13 @@ class ConnectionManager:
         for ws in dead:
             self.disconnect(ws)
 
+    async def broadcast(self, payload: dict[str, Any]) -> None:
+        for ws in list(self._clients):
+            try:
+                await ws.send_json(payload)
+            except Exception:  # noqa: BLE001
+                self.disconnect(ws)
+
 
 manager = ConnectionManager()
 
@@ -139,6 +147,8 @@ async def on_pipeline_result(r: PipelineResult) -> None:
     s'envia quan comença al vídeo retardat (inici + retard): així el subtítol i
     la veu catalana arrenquen quan la persona comença a parlar a la pantalla.
     Si una frase arriba tard, s'envia de seguida (i aquí sí que ajuden els parcials)."""
+    if context_cards and r.final and r.text_ca:
+        context_cards.add_fragment(r.text_ca, r.start_ts, r.phrase_id)
     if hls_muxer and r.final and r.audio_by_accent.get(settings.hls_accent):
         # HLS: el doblatge va a la pista d'àudio del flux, al seu instant
         mp3 = base64.b64decode(r.audio_by_accent[settings.hls_accent])
@@ -173,6 +183,30 @@ def _accents_to_dub() -> set[str]:
 pipeline = TranslationPipeline(on_result=on_pipeline_result, get_active_accents=_accents_to_dub)
 
 
+async def on_context_card(card: ContextCard) -> None:
+    """Rètol de context: mateix canal i mateixa sincronia que els subtítols
+    (s'allibera quan el vídeo retardat arriba a la menció)."""
+    when = card.start_ts + settings.video_delay_seconds + settings.sync_offset_seconds
+
+    async def release() -> None:
+        await asyncio.sleep(max(0.0, when - time.time()))
+        await manager.broadcast({
+            "type": "context_card",
+            "id": card.card_id,
+            "nom": card.nom,
+            "descripcio": card.descripcio,
+            "phrase_id": card.phrase_id,
+            "start_ts": round(card.start_ts - STARTED_AT, 2),
+            "start_abs": round(card.start_ts, 3),
+            "duration": settings.context_display_s,
+        })
+    asyncio.create_task(release())
+
+
+context_cards = (ContextCardWorker(lambda: pipeline._client, on_context_card)
+                 if settings.context_cards else None)
+
+
 # ---- IP local i QR ------------------------------------------------------------
 def local_ip() -> str:
     """IP de la xarxa local (Wi-Fi), no la de Tailscale (100.x) ni Docker (172.17)."""
@@ -204,6 +238,8 @@ async def lifespan(_: FastAPI):
         tasks.append(asyncio.create_task(audio.start()))
     if hls_muxer:
         await hls_muxer.start()
+    if context_cards:
+        context_cards.start()
     print(f"\n  SamfAINA a punt: {PUBLIC_URL}\n")
     qr = qrcode.QRCode(border=1)
     qr.add_data(PUBLIC_URL)
@@ -213,6 +249,8 @@ async def lifespan(_: FastAPI):
     camera.stop()
     if hls_muxer:
         await hls_muxer.stop()
+    if context_cards:
+        await context_cards.stop()
     for t in tasks:
         t.cancel()
     await pipeline.stop()
@@ -300,6 +338,7 @@ async def health() -> dict[str, Any]:
         "sync_offset_seconds": settings.sync_offset_seconds,
         "hls": bool(hls_muxer),
         "diarization": settings.diarization,
+        "context_cards": bool(context_cards),
         "hls_pdt_skew": hls_muxer.pdt_skew if hls_muxer else 0.0,
         "app_build": _app_build(),  # canvia amb cada npm run build: l'app es recarrega sola
         "sync_stats": _sync_stats,
@@ -381,6 +420,20 @@ async def reset_speakers() -> dict[str, str]:
     if pipeline._speakers is not None:
         pipeline._speakers.reset()
     return {"status": "ok"}
+
+
+@app.post("/api/reset-context")
+async def reset_context() -> dict[str, str]:
+    """Oblida els rètols ja mostrats (es poden tornar a mostrar)."""
+    if context_cards is not None:
+        context_cards.reset()
+    return {"status": "ok"}
+
+
+@app.get("/overlay")
+async def overlay_page() -> FileResponse:
+    """Només els rètols, amb fons transparent (font de navegador d'OBS)."""
+    return FileResponse(FRONTEND_DIR / "overlay.html")
 
 
 @app.websocket("/ws")

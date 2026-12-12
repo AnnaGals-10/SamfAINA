@@ -41,4 +41,15 @@ export interface HardwareSettings {
   dialect: CatalanDialect;
   dubbingEnabled: boolean;
   autoScroll: boolean;
+  /** Rètols de context (lower thirds) generats per ALIA-40b */
+  contextCardsEnabled: boolean;
+}
+
+/** Rètol de context: "Nom · descripció" sobre els subtítols */
+export interface ContextCardState {
+  id: number;
+  nom: string;
+  descripcio: string;
+  /** false mentre fa l'animació de sortida */
+  visible: boolean;
 }

@@ -333,6 +333,25 @@ export function SettingsModal({
             <label className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.02] border border-white/[0.08] p-3 cursor-pointer">
               <div>
                 <p className="text-xs font-medium text-white">
+                  Rètols de context (ALIA-40b)
+                </p>
+                <p className="text-[11px] text-[#71717A]">
+                  Qui és qui: persones, llocs i entitats poc coneguts
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.contextCardsEnabled}
+                onChange={(e) =>
+                  onUpdateSettings({ contextCardsEnabled: e.target.checked })
+                }
+                className="h-4 w-4 rounded accent-white cursor-pointer"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.02] border border-white/[0.08] p-3 cursor-pointer">
+              <div>
+                <p className="text-xs font-medium text-white">
                   Scroll automàtic del registre
                 </p>
                 <p className="text-[11px] text-[#71717A]">

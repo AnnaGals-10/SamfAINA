@@ -8,6 +8,7 @@ Subtitulació i doblatge en directe al català amb selecció d'accent, executat 
 - **Accés multi-dispositiu sense instal·lar res**: qualsevol mòbil es connecta al navegador local de la UNO Q.
 - **Sincronització vídeo-subtítol** amb retard controlat del flux de vídeo.
 - **Exportació de subtítols en `.srt`** per a creadors de contingut.
+- **Rètols de context** (`CONTEXT_CARDS=true`): ALIA-40b posa un rètol tipus TV ("Nom · descripció") quan es menciona una persona, lloc o entitat poc coneguda, sincronitzat amb el vídeo. Toggle als ajustos de l'app; per a OBS, `GET /overlay` (fons transparent). Prova: `scripts/test_context_cards.py`.
 - **Pla B local** amb un model Whisper petit al portàtil en cas de caiguda de xarxa o API.
 
 ## Estructura del repositori
@@ -70,6 +71,7 @@ Micro de solapa ──ffmpeg──► VAD per energia (frases + parcials cada 1,
   després d'un 429 es fa una pausa. Frases de més de 15 s d'antiguitat se salten.
 - Proves sense micro: `curl -X POST :8000/api/test-subtitle -H 'Content-Type: application/json' -d '{"text_ca":"Hola","dub":true}'`
 - Estat: `GET /health` (clients, accents actius, càmera i micro).
+- Rètols: `{"type":"context_card","id","nom","descripcio","start_abs","duration"}` pel mateix WS, alliberats a `inici + retard`; log JSONL de cada crida a `context_cards.log`; `POST /api/reset-context` oblida els ja mostrats.
 
 ## Impacte i cost del maquinari
 Vegeu el detall de costos, casos d'ús (persones sordes, creadors de contingut, normalització lingüística del català) i guió de presentació a [`docs/pitch.md`](docs/pitch.md).

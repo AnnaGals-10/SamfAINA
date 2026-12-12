@@ -156,6 +156,15 @@ class AinaClient:
             "chat_template_kwargs": {"enable_thinking": False},  # mode ràpid
         }, low=low)
 
+    async def context_card(self, prompt: str) -> str:
+        """Rètol de context: ALIA-40b, prioritat baixa (mai per davant de subtítols i doblatge)."""
+        return await self._chat({
+            "model": settings.context_model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.1, "max_tokens": 80,
+            "chat_template_kwargs": {"enable_thinking": False},  # mode ràpid
+        }, low=True, timeout=settings.context_timeout_s)
+
     async def synthesize(self, text_ca: str, accent: str | None = None, speed: float = 1.0,
                          response_format: str | None = None, low: bool = False) -> bytes:
         """Matxa TTS: text en català -> àudio (el retorna directament, no un JSON)."""

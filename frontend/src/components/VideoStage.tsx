@@ -16,8 +16,10 @@ import {
 import type { ServerConfig } from "../services/serverConfig";
 import { getCameraStreamUrl, getHlsStreamUrl } from "../services/streamService";
 import { speakerColor, speakerLabel } from "../services/speakers";
+import { ContextCardLowerThird } from "./ContextCardLowerThird";
 import { HlsVideo } from "./HlsVideo";
 import type {
+  ContextCardState,
   HardwareSettings,
   HardwareStatus,
   LiveCaptionState,
@@ -30,6 +32,8 @@ interface VideoStageProps {
   isFullscreen: boolean;
   transcriptCount: number;
   liveCaption: LiveCaptionState;
+  /** Rètol de context actual (o null) */
+  contextCard: ContextCardState | null;
   subtitleFontSize: number;
   copiedRecently: boolean;
   audioPulse: number[];
@@ -55,6 +59,7 @@ export function VideoStage({
   isFullscreen,
   transcriptCount,
   liveCaption,
+  contextCard,
   subtitleFontSize,
   copiedRecently,
   audioPulse,
@@ -274,6 +279,19 @@ export function VideoStage({
               </div>
             )}
           </div>
+
+          {/* RÈTOL DE CONTEXT (lower third), a baix a l'esquerra per sobre dels subtítols */}
+          {isConnected && settings.contextCardsEnabled && contextCard && (
+            <div
+              className={`pointer-events-none absolute left-3 z-10 max-w-[78%] sm:max-w-[60%] ${
+                isFullscreen
+                  ? "bottom-[max(150px,calc(env(safe-area-inset-bottom)+140px))]"
+                  : "bottom-[118px] sm:bottom-[128px]"
+              }`}
+            >
+              <ContextCardLowerThird key={contextCard.id} card={contextCard} />
+            </div>
+          )}
 
           {/* SUBTÍTOLS TRANSPARENTS BILINGÜES (Original subtil + Català protagonista) */}
           {isConnected && captionsEnabled && (
