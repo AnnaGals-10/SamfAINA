@@ -17,14 +17,19 @@ import re
 import base64
 import time
 from dataclasses import dataclass
-from typing import Awaitable, Callable
+from typing import TYPE_CHECKING, Awaitable, Callable
 
 from ai_pipeline.aina_client import AinaClient, RateLimited, describe_error
-from ai_pipeline.audio_vad import AudioChunk
+from ai_pipeline.audio_vad import AudioChunk, pcm_to_wav, wav_to_pcm
 from ai_pipeline.local_fallback import LocalWhisperFallback
 from ai_pipeline.audio_dsp import wav_to_ogg
 from config import resolve_matxa_voice, settings
 
+if TYPE_CHECKING:  # només es carrega de debò si DIARIZATION=true
+    from ai_pipeline.diarization import VoiceSegment
+
+SPLIT_HEADROOM = 10        # peticions lliures/min per partir una frase amb dues veus
+SECOND_VOICE_ID = 500_000  # id del segon tros = id de la frase + això
 MATXA_CHARS_PER_S = 15.8  # velocitat de parla de Matxa a speed=1 (mesurat)
 
 # Frases que Whisper s'inventa amb soroll o silenci
@@ -55,6 +60,7 @@ class PipelineResult:
     phrase_id: int = 0
     final: bool = True
     speaker: int | None = None   # 1, 2, 3... si DIARIZATION=true
+    tail_s: float = settings.silence_end_ms / 1000   # silenci inclòs al final
 
 
 ResultCallback = Callable[[PipelineResult], Awaitable[None]]
@@ -83,9 +89,14 @@ class TranslationPipeline:
         self._ordered: asyncio.Queue[tuple[AudioChunk, asyncio.Task]] = asyncio.Queue()
         self._sem = asyncio.Semaphore(max(1, settings.asr_parallel))
         self._inflight = 0
+        self._enroll_queue: asyncio.Queue[AudioChunk] | None = None  # registrant una veu
 
     async def enqueue_audio(self, chunk: AudioChunk) -> None:
         """Rep un fragment del VAD sense bloquejar la captura."""
+        if self._enroll_queue is not None:
+            if chunk.final and chunk.wav_bytes:
+                self._enroll_queue.put_nowait(chunk)
+            return
         if not chunk.final:
             # Parcials: mai si hi ha finals pendents o en curs (no els han de frenar)
             if not self._partial_busy and self._audio_queue.empty() and self._inflight == 0:
@@ -116,6 +127,8 @@ class TranslationPipeline:
                 await t
             except asyncio.CancelledError:
                 pass
+        if self._speakers is not None:
+            self._speakers.executor.shutdown(wait=False, cancel_futures=True)
         if self._client:
             await self._client.close()
 
@@ -172,16 +185,14 @@ class TranslationPipeline:
         raise error or RuntimeError("Whisper sense resposta")
 
     async def _recognize(self, chunk: AudioChunk):
-        """Whisper + traducció d'una frase final (fins a ASR_PARALLEL alhora)."""
+        """Whisper + qui parla + traducció d'una frase final (fins a ASR_PARALLEL alhora).
+        Torna (trossos, a, b, c, nota); cada tros és (frase, es, ca o error, persona):
+        normalment un, o dos si a mitja frase ha canviat la veu."""
         try:
             async with self._sem:
                 a = time.time()
-                # Qui parla: es calcula en un fil mentre Whisper transcriu (no afegeix retard)
-                who = None
-                if self._speakers is not None:
-                    who = asyncio.create_task(asyncio.to_thread(
-                        self._speakers.embed, chunk.wav_bytes[44:], settings.audio_sample_rate,
-                        chunk.end_ts - chunk.start_ts - settings.silence_end_ms / 1000))
+                # Qui parla: es calcula al fil de la diarització mentre Whisper transcriu
+                who = self._analyze(chunk) if self._speakers is not None else None
                 try:
                     text_es, hedge = await self._transcribe_hedged(chunk)
                 except Exception as exc:  # noqa: BLE001
@@ -193,8 +204,14 @@ class TranslationPipeline:
                 b = time.time()
                 if not text_es:
                     return None
-                text_ca = await self._client.translate(text_es, "es", "ca")
-                return text_es, text_ca, who, a, b, time.time(), hedge
+                parts = [(chunk, text_es, None)]
+                if who is not None:
+                    parts = await self._by_speaker(chunk, text_es, who)
+                texts_ca = await asyncio.gather(
+                    *(self._client.translate(es, "es", "ca") for _, es, _ in parts),
+                    return_exceptions=True)
+                return ([(p, es, ca, spk) for (p, es, spk), ca in zip(parts, texts_ca)],
+                        a, b, time.time(), hedge)
         finally:
             self._inflight -= 1
             self._partial_es.pop(chunk.phrase_id, None)
@@ -265,43 +282,101 @@ class TranslationPipeline:
             res = task.result()
             if res is None:
                 return
-            text_es, text_ca, who, a, b, c, hedge = res
-            speaker = None
-            if not text_ca:
-                return
-            if who is not None:
-                # Mai esperem l'empremta: si no és a punt, la frase va a l'última persona
-                # (i l'empremta s'aprofita igualment per a les següents quan acabi)
-                speaker = self._speaker_now(who, chunk)
-            print(f"[sub #{chunk.phrase_id}] {text_es!r} -> {text_ca!r} "
-                  f"(asr {b - a:.2f} s{hedge}, mt {c - b:.2f} s, +{c - chunk.start_ts:.1f} s, "
-                  f"surt +{time.time() - chunk.start_ts:.1f} s)")
-            await self._out_queue.put(PipelineResult(
-                text_es=text_es, text_ca=text_ca, audio_by_accent={},
-                audio_format=settings.aina.tts_format, start_ts=chunk.start_ts,
-                end_ts=chunk.end_ts, phrase_id=chunk.phrase_id, final=True,
-                speaker=speaker))
+            parts, a, b, c, hedge = res
+            for part, es, ca, speaker in parts:
+                if isinstance(ca, RateLimited):
+                    print(f"[pipe] frase #{part.phrase_id} saltada: sense quota ({ca})")
+                    continue
+                if isinstance(ca, BaseException):
+                    print(f"[pipe] error #{part.phrase_id}: {describe_error(ca)}")
+                    continue
+                if not ca:
+                    continue
+                print(f"[sub #{part.phrase_id}] {es!r} -> {ca!r} "
+                      f"(asr {b - a:.2f} s{hedge}, mt {c - b:.2f} s, +{c - part.start_ts:.1f} s, "
+                      f"surt +{time.time() - part.start_ts:.1f} s)")
+                await self._out_queue.put(PipelineResult(
+                    text_es=es, text_ca=ca, audio_by_accent={},
+                    audio_format=settings.aina.tts_format, start_ts=part.start_ts,
+                    end_ts=part.end_ts, phrase_id=part.phrase_id, final=True,
+                    speaker=speaker, tail_s=part.tail_s))
         except RateLimited as exc:
             print(f"[pipe] frase #{chunk.phrase_id} saltada: sense quota ({exc})")
         except Exception as exc:  # noqa: BLE001 — una frase fallida no atura la resta
             print(f"[pipe] error #{chunk.phrase_id}: {describe_error(exc)}")
 
-    def _speaker_now(self, who: asyncio.Task, chunk: AudioChunk) -> int:
-        tracker = self._speakers
-        phrase_id = chunk.phrase_id
-        speech_s = chunk.end_ts - chunk.start_ts - settings.silence_end_ms / 1000
-        if who.done() and not who.exception():
-            emb, dt = who.result()
-            speaker, sim, note = tracker.assign(emb, speech_s)
-            print(f"[diar #{phrase_id}] persona {speaker} (similitud {sim:.2f}, {dt:.2f} s{note})")
-            return speaker
+    # ---- qui parla ---------------------------------------------------------------
+    def _analyze(self, chunk: AudioChunk) -> asyncio.Future[list[VoiceSegment]]:
+        pcm, rate = wav_to_pcm(chunk.wav_bytes)
+        return asyncio.get_running_loop().run_in_executor(
+            self._speakers.executor, self._speakers.analyze, pcm, rate)
 
-        def _late(task: asyncio.Task) -> None:
-            if not task.cancelled() and not task.exception():
-                tracker.assign(task.result()[0], speech_s)
-        who.add_done_callback(_late)
-        print(f"[diar #{phrase_id}] empremta encara no a punt: última persona")
-        return tracker.last_speaker()
+    async def _by_speaker(self, chunk: AudioChunk, text_es: str, who: asyncio.Future,
+                          ) -> list[tuple[AudioChunk, str, int]]:
+        """La frase amb la seva persona o, si hi parlen dues veus, els dos trossos
+        (cadascun transcrit a part, perquè el text quedi amb qui l'ha dit)."""
+        tracker = self._speakers
+        await asyncio.wait({who}, timeout=settings.diarization_wait_s)
+        if not who.done():
+            # La placa va molt carregada: no frenem el subtítol
+            def _late(fut: asyncio.Future) -> None:
+                if not fut.cancelled() and not fut.exception():
+                    tracker.assign(max(fut.result(), key=lambda s: s.speech_s))
+            who.add_done_callback(_late)
+            print(f"[diar #{chunk.phrase_id}] empremta encara no a punt: última persona")
+            return [(chunk, text_es, tracker.last_speaker())]
+        if who.exception():
+            print(f"[diar #{chunk.phrase_id}] error: {who.exception()!r}")
+            return [(chunk, text_es, tracker.last_speaker())]
+
+        segments = who.result()
+        # Partir una frase gasta 4 peticions més (2 ASR, 1 traducció i 1 doblatge)
+        if (len(segments) == 2 and not tracker.same_person(*segments)
+                and self._client.headroom() >= SPLIT_HEADROOM):
+            pcm, rate = wav_to_pcm(chunk.wav_bytes)
+            cut = int(segments[1].start_s * rate) * 2
+            middle = chunk.start_ts + segments[1].start_s
+            pieces = [
+                AudioChunk(pcm_to_wav(pcm[:cut], rate), chunk.start_ts, middle,
+                           chunk.phrase_id, True, tail_s=0.0),
+                AudioChunk(pcm_to_wav(pcm[cut:], rate), middle, chunk.end_ts,
+                           chunk.phrase_id + SECOND_VOICE_ID, True, tail_s=chunk.tail_s),
+            ]
+            texts = await asyncio.gather(*(self._transcribe(p) for p in pieces),
+                                         return_exceptions=True)
+            if all(isinstance(t, str) and t for t in texts):
+                out = []
+                for piece, text, seg in zip(pieces, texts, segments):
+                    speaker, sim = tracker.assign(seg)
+                    print(f"[diar #{piece.phrase_id}] persona {speaker} (similitud {sim:.2f}, "
+                          "frase partida: hi parlen dues veus)")
+                    out.append((piece, text, speaker))
+                return out
+        speaker, sim = tracker.assign(max(segments, key=lambda s: s.speech_s))
+        print(f"[diar #{chunk.phrase_id}] persona {speaker} (similitud {sim:.2f})")
+        return [(chunk, text_es, speaker)]
+
+    async def enroll_speaker(self, seconds: float = 6.0, timeout: float = 30.0) -> int:
+        """Escolta el micro fins a tenir `seconds` de veu d'UNA persona i la registra.
+        Mentrestant les frases no se subtitulen."""
+        if self._speakers is None:
+            raise RuntimeError("la diarització està apagada")
+        if self._enroll_queue is not None:
+            raise RuntimeError("ja s'està registrant una altra persona")
+        self._enroll_queue = queue = asyncio.Queue()
+        since = time.time() - 0.5  # el que ja s'estava dient abans no compta
+        segments: list[VoiceSegment] = []
+        try:
+            async with asyncio.timeout(timeout):
+                while sum(s.speech_s for s in segments) < seconds:
+                    chunk = await queue.get()
+                    if chunk.start_ts < since:
+                        continue
+                    found = await self._analyze(chunk)
+                    segments += [s for s in found if s.embedding is not None]
+            return self._speakers.enroll(segments)
+        finally:
+            self._enroll_queue = None
 
     # ---- doblatge ajustat a la durada original -------------------------------------
     @staticmethod
@@ -313,7 +388,7 @@ class TranslationPipeline:
             return 1.0
         if settings.hls_enabled and settings.hls_fit_duration:
             return 1.0  # amb HLS, el servidor ajusta la durada real després (atempo)
-        speech_s = result.end_ts - result.start_ts - settings.silence_end_ms / 1000
+        speech_s = result.end_ts - result.start_ts - result.tail_s
         dub_s = len(result.text_ca) / MATXA_CHARS_PER_S
         if speech_s < 0.8:
             return 1.0

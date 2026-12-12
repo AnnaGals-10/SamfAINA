@@ -100,6 +100,13 @@ class AinaClient:
             raise RateLimited(f"{len(self._calls)} peticions l'últim minut")
         self._calls.append(now)
 
+    def headroom(self) -> int:
+        """Peticions que encara es poden fer aquest minut amb prioritat alta."""
+        now = time.time()
+        if now < self._blocked_until:
+            return 0
+        return self._cfg.rate_high - sum(1 for t in self._calls if now - t <= 60)
+
     def _check_429(self, exc: Exception) -> None:
         if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
             wait = min(float(exc.response.headers.get("Retry-After", 20)), 30)
