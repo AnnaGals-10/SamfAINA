@@ -107,6 +107,7 @@ class Settings:
     asr_parallel: int
     asr_hedge_s: float
     asr_max_tries: int
+    source_lang: str
     vad_hold_ratio: float
     hls_dub_max_late_s: float
     dubbing: bool
@@ -196,6 +197,9 @@ settings = Settings(
     # Whisper a vegades es penja (no respon mai): fins a 3 peticions esglaonades
     # (a 0 s, ASR_HEDGE_S i 2*ASR_HEDGE_S); es queda la primera que arriba
     asr_max_tries=int(os.getenv("ASR_MAX_TRIES", "3")),
+    # Idioma de qui parla: auto (Whisper el detecta: castellà, anglès o català), es o en.
+    # Es pot canviar en directe des dels Ajustes del mòbil (POST /api/source-lang)
+    source_lang=os.getenv("SOURCE_LANG", "auto"),
     # VAD amb histèresi: per començar una frase cal el llindar normal, però un cop
     # començada, la veu baixa (fins a aquesta fracció del llindar) també compta.
     # 1.0 = com abans (sense histèresi)

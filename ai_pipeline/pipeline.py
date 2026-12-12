@@ -37,12 +37,16 @@ MATXA_CHARS_PER_S = 15.8  # velocitat de parla de Matxa a speed=1 (mesurat)
 # Frases que Whisper s'inventa amb soroll o silenci
 HALLUCINATIONS = ("amara.org", "subtítulos realizados", "subtitulado por",
                   "subtítulos por la comunidad", "gracias por ver el vídeo",
-                  "suscríbete al canal")
+                  "suscríbete al canal", "thanks for watching", "thank you for watching",
+                  "please subscribe", "like and subscribe")
 # Frases curtes que Whisper s'inventa amb soroll o silenci (sobretot "Gracias."):
 # si la transcripció és NOMÉS això, la descartem.
 HALLUCINATION_EXACT = {"gracias", "muchas gracias", "gracias a todos", "adiós", "chao",
                        "hasta luego", "hasta la próxima", "gracias por ver", "música",
-                       "aplausos", "risas", "silencio", "subtítulos", "mm", "eh", "ah"}
+                       "aplausos", "risas", "silencio", "subtítulos", "mm", "eh", "ah",
+                       "thank you", "thanks", "thank you very much", "bye", "you", "music"}
+LANGS = ("es", "en", "ca")      # idiomes que acceptem de qui parla (la resta -> l'anterior)
+SHORT_FOR_DETECT_S = 1.5        # frases més curtes: idioma de la frase anterior (detectar falla)
 
 
 def _normalize(text: str) -> str:
@@ -63,6 +67,7 @@ class PipelineResult:
     final: bool = True
     speaker: int | None = None   # 1, 2, 3... si DIARIZATION=true
     tail_s: float = settings.silence_end_ms / 1000   # silenci inclòs al final
+    lang: str = "es"             # idioma original: es, en o ca
 
 
 ResultCallback = Callable[[PipelineResult], Awaitable[None]]
@@ -85,6 +90,9 @@ class TranslationPipeline:
         self._client: AinaClient | None = None
         self._partial_busy = False
         self._closed: set[int] = set()   # frases ja tancades: no més parcials
+        self.source_lang = settings.source_lang  # auto | es | en (es canvia des dels Ajustes)
+        self._last_lang = "es"           # idioma de l'última frase detectada
+        self._lang: dict[int, str] = {}  # idioma de cada frase (i tros)
         self._partial_es: dict[int, str] = {}  # últim parcial de cada frase (per si Whisper falla)
         self._speakers = None            # SpeakerTracker si DIARIZATION=true
         # Frases finals en curs, en ordre d'arribada: (frase, tasca Whisper+traducció)
@@ -136,15 +144,38 @@ class TranslationPipeline:
 
     # ---- ASR -------------------------------------------------------------
     async def _transcribe(self, chunk: AudioChunk, low: bool = False) -> str:
+        """Whisper. Guarda l'idioma de la frase a self._lang[phrase_id] ("es", "en" o "ca")."""
         if settings.use_local_whisper:
+            self._lang[chunk.phrase_id] = "es"
             return await asyncio.to_thread(self._fallback.transcribe, chunk.wav_bytes)
         if settings.asr_upload_ogg:
             # OGG Vorbis: ~7 vegades menys bytes per la Wi-Fi; Whisper respon ~0,6 s abans
             audio = await asyncio.to_thread(wav_to_ogg, chunk.wav_bytes)
-            text = await self._client.transcribe(audio, language="es", low=low,
-                                                 filename="frase.ogg", mime="audio/ogg")
+            kw = {"filename": "frase.ogg", "mime": "audio/ogg"}
         else:
-            text = await self._client.transcribe(chunk.wav_bytes, language="es", low=low)
+            audio, kw = chunk.wav_bytes, {}
+        lang = self.source_lang if self.source_lang in ("es", "en") else None
+        speech_s = chunk.end_ts - chunk.start_ts - chunk.tail_s
+        if lang is None and speech_s < SHORT_FOR_DETECT_S:
+            lang = self._last_lang  # massa curta per detectar l'idioma amb fiabilitat
+        if lang is None:
+            text, found = await self._client.transcribe_detect(audio, low=low, **kw)
+            if found not in LANGS or not text:
+                # Idioma estrany (o text buit): ho tornem a demanar amb l'anterior
+                print(f"[asr] idioma {found or '?'} no previst: torno a provar en {self._last_lang}")
+                lang = self._last_lang
+                text = await self._client.transcribe(audio, language=lang, low=low, **kw)
+            else:
+                lang = found
+                # El català no s'hereta: si un castellà amb accent es detectés com a
+                # català, les frases curtes següents sortirien sense traduir
+                if chunk.final and lang != "ca":
+                    self._last_lang = lang
+        else:
+            text = await self._client.transcribe(audio, language=lang, low=low, **kw)
+        if len(self._lang) > 300:
+            self._lang.clear()
+        self._lang[chunk.phrase_id] = lang
         if any(h in text.lower() for h in HALLUCINATIONS) or _normalize(text) in HALLUCINATION_EXACT:
             print(f"[asr] descartat: {text!r}")
             return ""
@@ -210,7 +241,8 @@ class TranslationPipeline:
                 if who is not None:
                     parts = await self._by_speaker(chunk, text_es, who)
                 texts_ca = await asyncio.gather(
-                    *(self._client.translate(es, "es", "ca") for _, es, _ in parts),
+                    *(self._client.translate(es, self._lang.get(p.phrase_id, "es"), "ca")
+                      for p, es, _ in parts),
                     return_exceptions=True)
                 return ([(p, es, ca, spk) for (p, es, spk), ca in zip(parts, texts_ca)],
                         a, b, time.time(), hedge)
@@ -240,14 +272,16 @@ class TranslationPipeline:
             self._partial_es[chunk.phrase_id] = text_es
             if chunk.phrase_id in self._closed:
                 return
-            text_ca = await self._client.translate(text_es, "es", "ca", low=True)
+            text_ca = await self._client.translate(
+                text_es, self._lang.get(chunk.phrase_id, "es"), "ca", low=True)
             if not text_ca or chunk.phrase_id in self._closed:  # ja n'hi ha (o n'hi haurà) el final
                 return
             print(f"[parcial #{chunk.phrase_id}] {text_ca!r} (+{time.time() - chunk.start_ts:.1f} s)")
             await self._on_result(PipelineResult(
                 text_es=text_es, text_ca=text_ca, audio_by_accent={},
                 audio_format=settings.aina.tts_format, start_ts=chunk.start_ts,
-                end_ts=chunk.end_ts, phrase_id=chunk.phrase_id, final=False))
+                end_ts=chunk.end_ts, phrase_id=chunk.phrase_id, final=False,
+                lang=self._lang.get(chunk.phrase_id, "es")))
         except RateLimited:
             pass  # sense quota: aquest parcial se salta, el final arribarà igualment
         except Exception as exc:  # noqa: BLE001
@@ -294,14 +328,15 @@ class TranslationPipeline:
                     continue
                 if not ca:
                     continue
-                print(f"[sub #{part.phrase_id}] {es!r} -> {ca!r} "
+                print(f"[sub #{part.phrase_id}] [{self._lang.get(part.phrase_id, 'es')}] {es!r} -> {ca!r} "
                       f"(asr {b - a:.2f} s{hedge}, mt {c - b:.2f} s, +{c - part.start_ts:.1f} s, "
                       f"surt +{time.time() - part.start_ts:.1f} s)")
                 await self._out_queue.put(PipelineResult(
                     text_es=es, text_ca=ca, audio_by_accent={},
                     audio_format=settings.aina.tts_format, start_ts=part.start_ts,
                     end_ts=part.end_ts, phrase_id=part.phrase_id, final=True,
-                    speaker=speaker, tail_s=part.tail_s))
+                    speaker=speaker, tail_s=part.tail_s,
+                    lang=self._lang.get(part.phrase_id, "es")))
         except RateLimited as exc:
             print(f"[pipe] frase #{chunk.phrase_id} saltada: sense quota ({exc})")
         except Exception as exc:  # noqa: BLE001 — una frase fallida no atura la resta

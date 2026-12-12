@@ -90,6 +90,7 @@ class ConnectionManager:
         final: bool = True,
         start_abs: float = 0.0,
         speaker: int | None = None,
+        lang: str = "es",
     ) -> None:
         dead: list[WebSocket] = []
         audio_map = audio_by_accent or {}
@@ -108,6 +109,7 @@ class ConnectionManager:
                 "end_ts": end_ts,
                 "start_abs": start_abs,  # hora real d'inici (per sincronitzar amb el rellotge HLS)
                 "speaker": speaker,      # 1, 2, 3... qui parla (null si DIARIZATION=false)
+                "lang": lang,            # idioma original (text_es): es, en o ca
             }
             try:
                 await ws.send_json(payload)
@@ -138,7 +140,7 @@ async def _send(r: PipelineResult) -> None:
         text_ca=r.text_ca, text_es=r.text_es, audio_by_accent=r.audio_by_accent,
         audio_format=r.audio_format, start_ts=round(r.start_ts - STARTED_AT, 2),
         end_ts=round(r.end_ts - STARTED_AT, 2), phrase_id=r.phrase_id, final=r.final,
-        start_abs=round(r.start_ts, 3), speaker=r.speaker)
+        start_abs=round(r.start_ts, 3), speaker=r.speaker, lang=r.lang)
 
 
 async def _release_at(r: PipelineResult, when: float) -> None:
@@ -351,6 +353,7 @@ async def health() -> dict[str, Any]:
         "app_build": _app_build(),  # canvia amb cada npm run build: l'app es recarrega sola
         "sync_stats": _sync_stats,
         "use_local_whisper": settings.use_local_whisper,
+        "source_lang": pipeline.source_lang,
         "camera": settings.camera_device,
         "mic": settings.mic_device,
     }
@@ -504,6 +507,25 @@ async def summary() -> dict[str, Any]:
     if not points:
         raise HTTPException(503, "El resum ha sortit buit, torna-ho a provar")
     return {"title": title, "points": points, "phrases": len(lines), "latency": latency}
+
+
+class SourceLangRequest(BaseModel):
+    lang: str
+
+
+@app.get("/api/source-lang")
+async def get_source_lang() -> dict[str, str]:
+    return {"lang": pipeline.source_lang}
+
+
+@app.post("/api/source-lang")
+async def set_source_lang(body: SourceLangRequest) -> dict[str, str]:
+    """Idioma de qui parla: auto (detectat: castellà, anglès o català), es o en."""
+    if body.lang not in ("auto", "es", "en"):
+        raise HTTPException(400, "Idioma no vàlid (auto, es o en)")
+    pipeline.source_lang = body.lang
+    print(f"[asr] idioma de qui parla: {body.lang}")
+    return {"lang": body.lang}
 
 
 @app.post("/api/reset-transcript")

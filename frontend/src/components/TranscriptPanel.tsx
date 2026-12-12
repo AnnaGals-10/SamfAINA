@@ -252,8 +252,13 @@ export function TranscriptPanel({
                       <p className="text-[13px] font-medium leading-snug text-white">
                         {item.textCa}
                       </p>
-                      {item.textEs && (
+                      {item.textEs && item.lang !== "ca" && (
                         <p className="text-[11px] leading-snug text-white/55">
+                          {item.lang && (
+                            <span className="mr-1.5 rounded border border-white/15 bg-white/[0.06] px-1 py-px font-mono-tech text-[9px] font-semibold uppercase tracking-wider text-white/70">
+                              {item.lang}
+                            </span>
+                          )}
                           {item.textEs}
                         </p>
                       )}

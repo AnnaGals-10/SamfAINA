@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Camera, Cpu, Mic, RefreshCw, Users, Volume2, Wifi, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Camera, Cpu, Languages, Mic, RefreshCw, Users, Volume2, Wifi, X } from "lucide-react";
 import {
   getCameraStreamUrl,
   getHttpBaseUrl,
@@ -27,6 +27,75 @@ const DIALECT_OPTIONS: { value: CatalanDialect; label: string }[] = [
   { value: "valencia", label: "Valencià" },
   { value: "balear", label: "Balear" },
 ];
+
+const SOURCE_LANG_OPTIONS: { value: string; label: string }[] = [
+  { value: "auto", label: "Automàtic" },
+  { value: "es", label: "Castellà" },
+  { value: "en", label: "Anglès" },
+];
+
+/** Idioma de qui parla (el servidor el fa servir per a Whisper i la traducció). */
+function SourceLangSelector({ boardHost }: { boardHost: string }) {
+  const [lang, setLang] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    fetch(`${getHttpBaseUrl(boardHost)}/api/source-lang`)
+      .then((res) => res.json())
+      .then((body) => setLang(body.lang))
+      .catch(() => setError(true));
+  }, [boardHost]);
+
+  const choose = async (value: string) => {
+    const previous = lang;
+    setLang(value);
+    setError(false);
+    try {
+      const res = await fetch(`${getHttpBaseUrl(boardHost)}/api/source-lang`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lang: value }),
+      });
+      if (!res.ok) throw new Error();
+    } catch {
+      setLang(previous);
+      setError(true);
+    }
+  };
+
+  return (
+    <div className="space-y-2 rounded-xl bg-white/[0.02] border border-white/[0.08] p-3">
+      <div className="flex items-center gap-2.5">
+        <Languages className="h-4 w-4 shrink-0 text-[#A1A1AA]" />
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-white">Idioma de qui parla</p>
+          <p className="text-[11px] text-[#71717A]" role="status">
+            {error
+              ? "No s'ha pogut connectar amb la placa"
+              : "Automàtic detecta castellà, anglès o català"}
+          </p>
+        </div>
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        {SOURCE_LANG_OPTIONS.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            onClick={() => choose(option.value)}
+            aria-pressed={lang === option.value}
+            className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition active:scale-95 ${
+              lang === option.value
+                ? "bg-white text-black border-white"
+                : "bg-white/[0.05] border-white/10 text-white/85 hover:bg-white/[0.1]"
+            }`}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /** Botó que buida el registre de persones (diarització) del servidor. */
 function ResetSpeakersButton({ boardHost }: { boardHost: string }) {
@@ -257,6 +326,7 @@ export function SettingsModal({
           </div>
 
           {/* Reiniciar persones (diarització) */}
+          {!isMock && <SourceLangSelector boardHost={settings.boardHost} />}
           {!isMock && <EnrollSpeakerButton boardHost={settings.boardHost} />}
           {!isMock && <ResetSpeakersButton boardHost={settings.boardHost} />}
 

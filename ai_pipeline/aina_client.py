@@ -140,6 +140,20 @@ class AinaClient:
         )
         return (r.json().get("text") or "").strip()
 
+    async def transcribe_detect(self, audio: bytes, low: bool = False,
+                                filename: str = "frase.wav",
+                                mime: str = "audio/wav") -> tuple[str, str]:
+        """Whisper sense idioma fixat: el detecta ell. Torna (text, idioma ISO, p. ex. "en").
+        Amb verbose_json (mesurat: ara sí que torna el text, i triga el mateix)."""
+        r = await self._post(
+            "/audio/transcriptions", low=low,
+            data={"model": self._cfg.whisper_model, "temperature": "0",
+                  "response_format": "verbose_json"},
+            files={"file": (filename, audio, mime)},
+        )
+        j = r.json()
+        return (j.get("text") or "").strip(), (j.get("language") or "").strip().lower()
+
     async def _chat(self, body: dict, low: bool, timeout: float | None = None,
                     limit: int | None = None) -> str:
         r = await self._post("/chat/completions", low=low, timeout=timeout, limit=limit, json=body)
@@ -151,6 +165,8 @@ class AinaClient:
         cleaned = text.strip()
         if not cleaned:
             return ""
+        if source_lang == target_lang:  # ja és en català: no cal traduir
+            return cleaned
         src, dst = SALAMANDRA_LANGUAGES[source_lang], SALAMANDRA_LANGUAGES[target_lang]
 
         if time.time() >= self._salamandra_off_until:

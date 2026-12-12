@@ -19,6 +19,8 @@ export interface TranscriptEntry {
   speaker?: string;
   /** 1, 2, 3... qui parla (diarització al servidor) */
   speakerId?: number;
+  /** Idioma original de qui parla: es, en o ca */
+  lang?: string;
   createdAtMs: number;
 }
 

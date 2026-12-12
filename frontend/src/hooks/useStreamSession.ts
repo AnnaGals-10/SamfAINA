@@ -28,6 +28,7 @@ interface BackendSubtitlePayload {
   start_abs?: number;
   /** 1, 2, 3... qui parla (null si el servidor no fa diarització) */
   speaker?: number | null;
+  lang?: string;
   text_ca?: string;
   text_es?: string;
   accent?: string;
@@ -335,6 +336,7 @@ export function useStreamSession(
           textEs: textEs || undefined,
           speaker: speakerLabel(msg.speaker),
           speakerId: msg.speaker ?? undefined,
+          lang: msg.lang,
           createdAtMs: Date.now(),
         };
         setHistory((prev) =>
