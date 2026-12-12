@@ -58,27 +58,45 @@ class SpeakerTracker:
             emb = self._embed(pcm16, rate)
         return emb, time.time() - t0
 
-    def assign(self, emb: np.ndarray | None) -> tuple[int, float]:
+    def assign(self, emb: np.ndarray | None,
+               speech_s: float | None = None) -> tuple[int, float, str]:
         """Decideix la persona (1, 2, 3...) i actualitza la seva empremta mitjana.
-        Només es crida amb frases que tenen text (el soroll no crea persones)."""
+        Només es crida amb frases que tenen text (el soroll no crea persones).
+        Torna (persona, similitud, nota per al log).
+
+        Per no confondre veus semblants:
+        - Una persona nova només es crea amb una frase llarga (>= DIARIZATION_NEW_MIN_SECONDS):
+          una empremta de 1 s és poc fiable i creava persones de més, que després
+          s'omplien amb veus d'altres quan s'arribava al màxim.
+        - L'empremta mitjana d'una persona només s'actualitza amb frases que se li
+          assemblen de debò (>= llindar). Abans, quan s'havia arribat al màxim de persones,
+          s'hi barrejaven veus diferents i cada cop s'assemblaven més."""
         if emb is None:
-            return self._last or 1, 0.0
+            return self._last or 1, 0.0, ""
         sims = [float(c @ emb) for c in self._centroids]
         best = int(np.argmax(sims)) if sims else -1
         best_sim = sims[best] if sims else 0.0
-        if best >= 0 and (best_sim >= settings.diarization_threshold
-                          or len(self._centroids) >= settings.diarization_max_speakers):
+        note = ""
+        if best >= 0 and best_sim >= settings.diarization_threshold:
             k = min(self._counts[best], 20)  # mitjana mòbil: les primeres frases pesen més
             c = (self._centroids[best] * k + emb) / (k + 1)
             self._centroids[best] = c / (np.linalg.norm(c) + 1e-9)
             self._counts[best] += 1
             speaker = best + 1
+        elif best >= 0 and (len(self._centroids) >= settings.diarization_max_speakers
+                            or (speech_s is not None
+                                and speech_s < settings.diarization_new_min_seconds)):
+            # No s'assembla prou a ningú, però no podem (o no ens fiem prou per) crear-ne
+            # una de nova: va a la més semblant SENSE tocar-ne l'empremta
+            speaker = best + 1
+            note = ", dubtosa: no actualitzo l'empremta"
         else:
             self._centroids.append(emb)
             self._counts.append(1)
             speaker = len(self._centroids)
+            note = ", persona nova"
         self._last = speaker
-        return speaker, best_sim
+        return speaker, best_sim, note
 
     def last_speaker(self) -> int:
         return self._last or 1

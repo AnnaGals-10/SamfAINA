@@ -106,6 +106,10 @@ class Settings:
     stale_seconds: float
     asr_parallel: int
     asr_hedge_s: float
+    asr_max_tries: int
+    vad_hold_ratio: float
+    hls_dub_max_late_s: float
+    diarization_new_min_seconds: float
     dubbing: bool
     sync_subtitles: bool
     hls_enabled: bool
@@ -188,6 +192,16 @@ settings = Settings(
     # Si Whisper no respon en aquests segons, s'envia una segona petició igual i es queda
     # la primera que arriba (0 = mai). Només si queda quota.
     asr_hedge_s=float(os.getenv("ASR_HEDGE_S", "2.5")),
+    # Whisper a vegades es penja (no respon mai): fins a 3 peticions esglaonades
+    # (a 0 s, ASR_HEDGE_S i 2*ASR_HEDGE_S); es queda la primera que arriba
+    asr_max_tries=int(os.getenv("ASR_MAX_TRIES", "3")),
+    # VAD amb histèresi: per començar una frase cal el llindar normal, però un cop
+    # començada, la veu baixa (fins a aquesta fracció del llindar) també compta.
+    # 1.0 = com abans (sense histèresi)
+    vad_hold_ratio=float(os.getenv("VAD_HOLD_RATIO", "0.67")),
+    # HLS: si el doblatge arribaria més tard que això respecte als llavis, no sona
+    # (el subtítol surt igualment). Un doblatge a destemps trepitja la frase següent.
+    hls_dub_max_late_s=float(os.getenv("HLS_DUB_MAX_LATE_S", "1.0")),
     dubbing=_get_bool("DUBBING", True),
     # Reté cada subtítol fins que la frase comença al vídeo retardat
     sync_subtitles=_get_bool("SYNC_SUBTITLES", True),
@@ -210,6 +224,8 @@ settings = Settings(
     diarization_threshold=float(os.getenv("DIARIZATION_THRESHOLD", "0.5")),
     diarization_max_speakers=int(os.getenv("DIARIZATION_MAX_SPEAKERS", "4")),
     diarization_min_seconds=float(os.getenv("DIARIZATION_MIN_SECONDS", "1.0")),
+    # Una persona NOVA només es crea amb una frase prou llarga (empremta fiable)
+    diarization_new_min_seconds=float(os.getenv("DIARIZATION_NEW_MIN_SECONDS", "1.5")),
     # Segments més curts = el mòbil va més a prop del directe (menys retard total)
     hls_segment_seconds=float(os.getenv("HLS_SEGMENT_SECONDS", "1.0")),
     hls_fit_min=float(os.getenv("HLS_FIT_MIN", "0.8")),

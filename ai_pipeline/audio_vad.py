@@ -66,6 +66,8 @@ class VadChunker:
         self.max_phrase_ms = int(max_seconds * 1000)
         self.silence_end_ms = settings.silence_end_ms
         self.min_rms = settings.min_rms
+        self.hold_ratio = min(1.0, max(0.3, settings.vad_hold_ratio))
+        self._peak = 0.0
         self.partial_every_ms = settings.partial_every_ms if settings.partials else 0
 
         self._noise = float(self.min_rms)
@@ -87,9 +89,18 @@ class VadChunker:
 
     def push_pcm(self, frame: bytes) -> AudioChunk | None:
         level = rms(frame)
-        is_voice = level > max(self.min_rms, self._noise * 3)
-        if not is_voice:  # el soroll de fons només s'aprèn quan no es parla
+        threshold = max(self.min_rms, self._noise * 3)
+        if self._phrase:
+            # Histèresi: dins una frase, la veu fluixa (final de paraula, algú més
+            # lluny del micro) també compta, i no es tallen ni es perden frases
+            threshold *= self.hold_ratio
+        is_voice = level > threshold
+        if level <= max(self.min_rms, self._noise * 3):
+            # el soroll de fons només s'aprèn quan no es parla (llindar sense histèresi,
+            # perquè el soroll s'aprengui igual que abans)
             self._noise = 0.95 * self._noise + 0.05 * level
+        if self._phrase:
+            self._peak = max(self._peak, level)
 
         if not self._phrase:
             self._preroll.append(frame)
@@ -98,6 +109,7 @@ class VadChunker:
                 self._speech_ms, self._silence_ms, self._last_partial_ms = FRAME_MS, 0, 0
                 self._start_ts = time.time() - len(self._phrase) * FRAME_MS / 1000
                 self._phrase_id, self._next_id = self._next_id, self._next_id + 1
+                self._peak = level
             return None
 
         self._phrase.append(frame)
@@ -111,6 +123,10 @@ class VadChunker:
         if self._silence_ms >= self.silence_end_ms or total_ms >= self.max_phrase_ms:
             chunk = self._chunk(final=True) if self._speech_ms >= self.min_speech_ms else None
             if chunk is None:  # era soroll: avisem igualment per tancar l'id
+                if self._peak > self.min_rms:  # per afinar el llindar amb dades
+                    print(f"[vad] activació descartada #{self._phrase_id}: "
+                          f"{self._speech_ms / 1000:.2f} s de veu, pic {self._peak:.0f}, "
+                          f"soroll {self._noise:.0f}")
                 chunk = AudioChunk(b"", self._start_ts, time.time(), self._phrase_id, True)
             self._phrase = []
             self._preroll.clear()

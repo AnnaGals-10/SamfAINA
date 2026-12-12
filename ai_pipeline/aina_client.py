@@ -17,6 +17,7 @@ Diferències respecte a un client normal, perquè el directe no pot esperar:
 
 from __future__ import annotations
 
+import socket
 import time
 from collections import deque
 
@@ -29,6 +30,29 @@ SALAMANDRA_LANGUAGES: dict[str, str] = {
     "es": "Spanish",
     "en": "English",
 }
+
+
+# DNS amb memòria: el DNS de la xarxa (Tailscale) ha caigut algun cop durant minuts
+# ("Temporary failure in name resolution") i totes les frases fallaven. Si la
+# resolució falla, fem servir l'última adreça bona del mateix nom.
+_getaddrinfo = socket.getaddrinfo
+_dns_cache: dict[tuple, list] = {}
+
+
+def _getaddrinfo_cached(host, port, *args, **kwargs):  # noqa: ANN001, ANN202
+    key = (host, port, args, tuple(sorted(kwargs.items())))
+    try:
+        res = _getaddrinfo(host, port, *args, **kwargs)
+    except socket.gaierror:
+        if key in _dns_cache:
+            print(f"[api] DNS no respon per a {host}: faig servir l'última adreça coneguda")
+            return _dns_cache[key]
+        raise
+    _dns_cache[key] = res
+    return res
+
+
+socket.getaddrinfo = _getaddrinfo_cached
 
 
 class RateLimited(Exception):

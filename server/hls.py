@@ -124,6 +124,13 @@ class HlsMuxer:
         # el so respecte al vídeo (mesurat al navegador); el compensem aquí
         target = int((start_ts + settings.sync_offset_seconds - settings.hls_audio_lead
                       - self._t0) * RATE)
+        # Si ja no pot sonar quan la persona parla al vídeo, no el posem: un doblatge a
+        # destemps sona sobre una altra frase (o una altra persona) i endarrereix els següents
+        late = (max(target, self._written, self._busy_until) - target) / RATE
+        if late > settings.hls_dub_max_late_s:
+            print(f"[hls #{phrase_id}] doblatge descartat: arribaria {late:.1f} s tard "
+                  f"(màx. {settings.hls_dub_max_late_s:.1f} s); el subtítol surt igualment")
+            return
         factor = 1.0
         speech_s = None
         if end_ts is not None and settings.hls_fit_duration:

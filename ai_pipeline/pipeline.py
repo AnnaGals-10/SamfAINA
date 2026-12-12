@@ -77,6 +77,7 @@ class TranslationPipeline:
         self._client: AinaClient | None = None
         self._partial_busy = False
         self._closed: set[int] = set()   # frases ja tancades: no més parcials
+        self._partial_es: dict[int, str] = {}  # últim parcial de cada frase (per si Whisper falla)
         self._speakers = None            # SpeakerTracker si DIARIZATION=true
         # Frases finals en curs, en ordre d'arribada: (frase, tasca Whisper+traducció)
         self._ordered: asyncio.Queue[tuple[AudioChunk, asyncio.Task]] = asyncio.Queue()
@@ -135,29 +136,39 @@ class TranslationPipeline:
         return text
 
     async def _transcribe_hedged(self, chunk: AudioChunk) -> tuple[str, str]:
-        """Whisper amb "petició de reserva": si la primera no respon en ASR_HEDGE_S,
-        se n'envia una segona igual (prioritat baixa: només si queda quota) i es
-        queda la primera que arriba. Torna (text, nota per al log)."""
+        """Whisper amb "peticions de reserva": Whisper a vegades tarda molt o es penja
+        (no respon mai). Si no ha respost en ASR_HEDGE_S, s'envia una altra petició igual
+        (prioritat baixa: només si queda quota), i una altra al doble (fins a
+        ASR_MAX_TRIES). Es queda la primera que arriba. Torna (text, nota per al log)."""
         if settings.use_local_whisper or settings.asr_hedge_s <= 0:
             return await self._transcribe(chunk), ""
+        tries = max(1, settings.asr_max_tries)
         first = asyncio.create_task(self._transcribe(chunk))
-        done, _ = await asyncio.wait({first}, timeout=settings.asr_hedge_s)
-        if done:
-            return first.result(), ""
-        second = asyncio.create_task(self._transcribe(chunk, low=True))
-        names = {first: "1a", second: "2a"}
-        pending: set[asyncio.Task] = {first, second}
+        names = {first: "1a"}
+        pending: set[asyncio.Task] = {first}
         error: BaseException | None = None
-        while pending:
-            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                exc = task.exception()
-                if exc is None:
-                    for other in pending:
-                        other.cancel()
-                    return task.result(), f", reserva: guanya la {names[task]}"
-                if task is first or not isinstance(exc, RateLimited):
-                    error = exc
+        started = time.time()
+        try:
+            while pending:
+                next_at = started + settings.asr_hedge_s * len(names)
+                timeout = max(0.0, next_at - time.time()) if len(names) < tries else None
+                done, pending = await asyncio.wait(pending, timeout=timeout,
+                                                   return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    exc = task.exception()
+                    if exc is None:
+                        note = f", reserva: guanya la {names[task]}" if len(names) > 1 else ""
+                        return task.result(), note
+                    if task is first or not isinstance(exc, RateLimited):
+                        error = exc
+                if len(names) < tries and (not done or not pending):
+                    # Encara no hi ha resposta (o totes han fallat): una petició més
+                    extra = asyncio.create_task(self._transcribe(chunk, low=True))
+                    names[extra] = f"{len(names) + 1}a"
+                    pending.add(extra)
+        finally:
+            for task in pending:
+                task.cancel()
         raise error or RuntimeError("Whisper sense resposta")
 
     async def _recognize(self, chunk: AudioChunk):
@@ -171,7 +182,14 @@ class TranslationPipeline:
                     who = asyncio.create_task(asyncio.to_thread(
                         self._speakers.embed, chunk.wav_bytes[44:], settings.audio_sample_rate,
                         chunk.end_ts - chunk.start_ts - settings.silence_end_ms / 1000))
-                text_es, hedge = await self._transcribe_hedged(chunk)
+                try:
+                    text_es, hedge = await self._transcribe_hedged(chunk)
+                except Exception as exc:  # noqa: BLE001
+                    # Whisper ha fallat del tot: si en teníem un parcial, millor que res
+                    text_es = self._partial_es.get(chunk.phrase_id, "")
+                    if not text_es:
+                        raise
+                    hedge = f", Whisper ha fallat ({describe_error(exc)}): uso el parcial"
                 b = time.time()
                 if not text_es:
                     return None
@@ -179,6 +197,7 @@ class TranslationPipeline:
                 return text_es, text_ca, who, a, b, time.time(), hedge
         finally:
             self._inflight -= 1
+            self._partial_es.pop(chunk.phrase_id, None)
 
     async def _dispatcher(self) -> None:
         """Arrenca cada frase final de seguida (en paral·lel) i en guarda l'ordre."""
@@ -195,7 +214,12 @@ class TranslationPipeline:
     async def _partial(self, chunk: AudioChunk) -> None:
         try:
             text_es = await self._transcribe(chunk, low=True)
-            if not text_es or chunk.phrase_id in self._closed:
+            if not text_es:
+                return
+            if len(self._partial_es) > 100:
+                self._partial_es.clear()
+            self._partial_es[chunk.phrase_id] = text_es
+            if chunk.phrase_id in self._closed:
                 return
             text_ca = await self._client.translate(text_es, "es", "ca", low=True)
             if not text_ca or chunk.phrase_id in self._closed:  # ja n'hi ha (o n'hi haurà) el final
@@ -248,7 +272,7 @@ class TranslationPipeline:
             if who is not None:
                 # Mai esperem l'empremta: si no és a punt, la frase va a l'última persona
                 # (i l'empremta s'aprofita igualment per a les següents quan acabi)
-                speaker = self._speaker_now(who, chunk.phrase_id)
+                speaker = self._speaker_now(who, chunk)
             print(f"[sub #{chunk.phrase_id}] {text_es!r} -> {text_ca!r} "
                   f"(asr {b - a:.2f} s{hedge}, mt {c - b:.2f} s, +{c - chunk.start_ts:.1f} s, "
                   f"surt +{time.time() - chunk.start_ts:.1f} s)")
@@ -262,17 +286,19 @@ class TranslationPipeline:
         except Exception as exc:  # noqa: BLE001 — una frase fallida no atura la resta
             print(f"[pipe] error #{chunk.phrase_id}: {describe_error(exc)}")
 
-    def _speaker_now(self, who: asyncio.Task, phrase_id: int) -> int:
+    def _speaker_now(self, who: asyncio.Task, chunk: AudioChunk) -> int:
         tracker = self._speakers
+        phrase_id = chunk.phrase_id
+        speech_s = chunk.end_ts - chunk.start_ts - settings.silence_end_ms / 1000
         if who.done() and not who.exception():
             emb, dt = who.result()
-            speaker, sim = tracker.assign(emb)
-            print(f"[diar #{phrase_id}] persona {speaker} (similitud {sim:.2f}, {dt:.2f} s)")
+            speaker, sim, note = tracker.assign(emb, speech_s)
+            print(f"[diar #{phrase_id}] persona {speaker} (similitud {sim:.2f}, {dt:.2f} s{note})")
             return speaker
 
         def _late(task: asyncio.Task) -> None:
             if not task.cancelled() and not task.exception():
-                tracker.assign(task.result()[0])
+                tracker.assign(task.result()[0], speech_s)
         who.add_done_callback(_late)
         print(f"[diar #{phrase_id}] empremta encara no a punt: última persona")
         return tracker.last_speaker()
@@ -306,6 +332,12 @@ class TranslationPipeline:
         while True:
             result = await self._out_queue.get()
             accents = self._get_active_accents() if settings.dubbing else set()
+            late = time.time() - (result.start_ts + settings.video_delay_seconds)
+            if accents and settings.hls_enabled and late > settings.hls_dub_max_late_s:
+                # Amb HLS el doblatge ja no quadraria amb els llavis: no el fem (estalvia
+                # quota per a Whisper); el subtítol surt igualment
+                print(f"[dub #{result.phrase_id}] sense doblatge: arriba {late:.1f} s tard al vídeo")
+                accents = set()
             if accents:
                 async def _synth(accent: str) -> tuple[str, str | None]:
                     try:
