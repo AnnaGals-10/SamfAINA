@@ -214,32 +214,53 @@ class TranslationPipeline:
 
     # ---- finals: es processen en paral·lel però surten EN ORDRE ------------------
     async def _worker(self) -> None:
+        """Surten en ordre; però si la frase més antiga ja fa tard (passat el retard
+        del vídeo) i n'hi ha de posteriors llestes, aquestes no l'esperen."""
+        pending: list[tuple[AudioChunk, asyncio.Task]] = []
         while True:
-            chunk, task = await self._ordered.get()
-            try:
-                res = await task
-                if res is None:
+            if not pending:
+                pending.append(await self._ordered.get())
+            while not self._ordered.empty():
+                pending.append(self._ordered.get_nowait())
+            head_chunk, head_task = pending[0]
+            if head_task.done():
+                pending.pop(0)
+                await self._emit(head_chunk, head_task)
+                continue
+            if time.time() > head_chunk.start_ts + settings.video_delay_seconds:
+                ready = next((i for i, (_, t) in enumerate(pending[1:], 1) if t.done()), None)
+                if ready is not None:
+                    chunk, task = pending.pop(ready)
+                    print(f"[pipe] #{chunk.phrase_id} no espera #{head_chunk.phrase_id} (Whisper lent)")
+                    await self._emit(chunk, task)
                     continue
-                text_es, text_ca, who, a, b, c, hedge = res
-                speaker = None
-                if not text_ca:
-                    continue
-                if who is not None:
-                    # Mai esperem l'empremta: si no és a punt, la frase va a l'última persona
-                    # (i l'empremta s'aprofita igualment per a les següents quan acabi)
-                    speaker = self._speaker_now(who, chunk.phrase_id)
-                print(f"[sub #{chunk.phrase_id}] {text_es!r} -> {text_ca!r} "
-                      f"(asr {b - a:.2f} s{hedge}, mt {c - b:.2f} s, +{c - chunk.start_ts:.1f} s, "
-                      f"surt +{time.time() - chunk.start_ts:.1f} s)")
-                await self._out_queue.put(PipelineResult(
-                    text_es=text_es, text_ca=text_ca, audio_by_accent={},
-                    audio_format=settings.aina.tts_format, start_ts=chunk.start_ts,
-                    end_ts=chunk.end_ts, phrase_id=chunk.phrase_id, final=True,
-                    speaker=speaker))
-            except RateLimited as exc:
-                print(f"[pipe] frase #{chunk.phrase_id} saltada: sense quota ({exc})")
-            except Exception as exc:  # noqa: BLE001 — una frase fallida no atura la resta
-                print(f"[pipe] error #{chunk.phrase_id}: {describe_error(exc)}")
+            await asyncio.sleep(0.05)
+
+    async def _emit(self, chunk: AudioChunk, task: asyncio.Task) -> None:
+        try:
+            res = task.result()
+            if res is None:
+                return
+            text_es, text_ca, who, a, b, c, hedge = res
+            speaker = None
+            if not text_ca:
+                return
+            if who is not None:
+                # Mai esperem l'empremta: si no és a punt, la frase va a l'última persona
+                # (i l'empremta s'aprofita igualment per a les següents quan acabi)
+                speaker = self._speaker_now(who, chunk.phrase_id)
+            print(f"[sub #{chunk.phrase_id}] {text_es!r} -> {text_ca!r} "
+                  f"(asr {b - a:.2f} s{hedge}, mt {c - b:.2f} s, +{c - chunk.start_ts:.1f} s, "
+                  f"surt +{time.time() - chunk.start_ts:.1f} s)")
+            await self._out_queue.put(PipelineResult(
+                text_es=text_es, text_ca=text_ca, audio_by_accent={},
+                audio_format=settings.aina.tts_format, start_ts=chunk.start_ts,
+                end_ts=chunk.end_ts, phrase_id=chunk.phrase_id, final=True,
+                speaker=speaker))
+        except RateLimited as exc:
+            print(f"[pipe] frase #{chunk.phrase_id} saltada: sense quota ({exc})")
+        except Exception as exc:  # noqa: BLE001 — una frase fallida no atura la resta
+            print(f"[pipe] error #{chunk.phrase_id}: {describe_error(exc)}")
 
     def _speaker_now(self, who: asyncio.Task, phrase_id: int) -> int:
         tracker = self._speakers
