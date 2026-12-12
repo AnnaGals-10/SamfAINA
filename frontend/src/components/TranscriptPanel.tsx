@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, Flag, X } from "lucide-react";
+import { Download, Flag, Sparkles, X } from "lucide-react";
 import { ExportRangesModal } from "./ExportRangesModal";
+import { SummaryModal } from "./SummaryModal";
 import { speakerColor } from "../services/speakers";
 import type {
   HardwareStatus,
@@ -21,6 +22,7 @@ interface TranscriptPanelProps {
   onAddTag: (entryId: string) => void;
   onRemoveTag: (tagNumber: number) => void;
   onExportRanges: (entries: TranscriptEntry[]) => void;
+  boardHost: string;
 }
 
 const SCREEN_VISIBLE_MS = 10000;
@@ -39,10 +41,12 @@ export function TranscriptPanel({
   onAddTag,
   onRemoveTag,
   onExportRanges,
+  boardHost,
 }: TranscriptPanelProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [showAllHistory, setShowAllHistory] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isSummaryOpen, setIsSummaryOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const isConnected = hardwareStatus === "connected";
 
@@ -137,6 +141,16 @@ export function TranscriptPanel({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setIsSummaryOpen(true)}
+              title="Resum en català de la conversa (ALIA-40b)"
+              aria-label="Resum de la conversa"
+              className="flex h-7 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.05] px-2 text-[10px] font-medium text-white/75 transition hover:text-white"
+            >
+              <Sparkles className="h-3 w-3" />
+              Resum
+            </button>
             <button
               type="button"
               onClick={() => setIsExportModalOpen(true)}
@@ -279,6 +293,9 @@ export function TranscriptPanel({
           )}
         </div>
       </aside>
+      {isSummaryOpen && (
+        <SummaryModal boardHost={boardHost} onClose={() => setIsSummaryOpen(false)} />
+      )}
       {isExportModalOpen && (
         <ExportRangesModal
           history={history}

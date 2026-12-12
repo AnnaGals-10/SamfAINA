@@ -303,6 +303,7 @@ export function App() {
               onAddTag={handleAddTag}
               onRemoveTag={handleRemoveTag}
               onExportRanges={handleExportRanges}
+              boardHost={settings.boardHost}
             />
 
             {/* Toast i Modal dins playerShellRef perquè també siguin visibles en pantalla completa nativa */}

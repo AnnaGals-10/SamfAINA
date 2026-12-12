@@ -9,6 +9,8 @@ I imprimeix la URL local amb un QR al terminal (GET /qr el dona en PNG).
 from __future__ import annotations
 
 import asyncio
+import re
+from collections import deque
 import wave
 import base64
 import io
@@ -28,6 +30,7 @@ from pydantic import BaseModel
 from qrcode.image.pure import PyPNGImage
 
 from ai_pipeline.context_cards import ContextCard, ContextCardWorker
+from ai_pipeline.aina_client import describe_error
 from ai_pipeline.pipeline import PipelineResult, TranslationPipeline
 from config import VALID_ACCENTS, settings
 from ai_pipeline.audio_vad import AudioChunk
@@ -125,6 +128,8 @@ manager = ConnectionManager()
 
 
 _sent_final: set[int] = set()   # frases el final de les quals ja s'ha enviat
+# Frases finals de la sessió (per al resum): (inici, persona, text en català)
+_transcript: deque[tuple[float, int | None, str]] = deque(maxlen=500)
 _sync_stats = {"a_temps": 0, "tard": 0}
 
 
@@ -147,6 +152,8 @@ async def on_pipeline_result(r: PipelineResult) -> None:
     s'envia quan comença al vídeo retardat (inici + retard): així el subtítol i
     la veu catalana arrenquen quan la persona comença a parlar a la pantalla.
     Si una frase arriba tard, s'envia de seguida (i aquí sí que ajuden els parcials)."""
+    if r.final and r.text_ca:
+        _transcript.append((r.start_ts, r.speaker, r.text_ca))
     if context_cards and r.final and r.text_ca:
         context_cards.add_fragment(r.text_ca, r.start_ts, r.phrase_id)
     if hls_muxer and r.final and r.audio_by_accent.get(settings.hls_accent):
@@ -436,6 +443,74 @@ async def enroll_speaker() -> dict[str, int]:
         raise HTTPException(409, str(exc)) from None
     print(f"[diar] registrada la persona {speaker}")
     return {"speaker": speaker, "people": pipeline._speakers.people}
+
+
+SUMMARY_MIN_PHRASES = 5
+SUMMARY_MAX_CHARS = 6000   # les últimes frases que hi caben (ALIA respon en ~3 s)
+SUMMARY_PROMPT = (
+    "Aquesta és la transcripció (traduïda al català) d'una conversa en directe{who}.\n"
+    "Escriu-ne un resum en català amb aquest format exacte:\n"
+    "Títol: <un títol curt d'una línia>\n"
+    "- <punt 1>\n- <punt 2>\n- <punt 3>\n"
+    "Entre 3 i 5 punts curts amb els temes principals. No t'inventis res que no sigui "
+    "al text, ni xifres ni cites literals. Només el títol i els punts.\n\n{text}"
+)
+
+
+def _parse_summary(raw: str) -> tuple[str, list[str]]:
+    title, points = "", []
+    for line in raw.splitlines():
+        line = line.replace("**", "").strip()
+        if not line:
+            continue
+        m = re.match(r"^(t[íi]tol)\s*:\s*(.+)$", line, re.I)
+        if m and not title:
+            title = m.group(2).strip()
+            continue
+        m = re.match(r"^(?:[-*•]|\d+[.)])\s*(.+)$", line)
+        if m:
+            points.append(m.group(1).strip())
+        elif not title:
+            title = line.rstrip(":")
+    return title or "Resum de la conversa", points[:6]
+
+
+@app.post("/api/summary")
+async def summary() -> dict[str, Any]:
+    """Resum en català (títol + 3-5 punts) del que s'ha dit, amb ALIA-40b."""
+    if len(_transcript) < SUMMARY_MIN_PHRASES:
+        raise HTTPException(409, "Encara no s'ha dit prou per fer un resum")
+    lines: list[str] = []
+    size = 0
+    for _, speaker, text in reversed(_transcript):
+        line = f"Persona {speaker}: {text}" if speaker else text
+        if size + len(line) > SUMMARY_MAX_CHARS:
+            break
+        lines.append(line)
+        size += len(line) + 1
+    lines.reverse()
+    speakers = {s for _, s, _ in _transcript if s}
+    who = " entre diverses persones" if len(speakers) > 1 else ""
+    a = time.time()
+    try:
+        raw = await pipeline._client.summarize(
+            SUMMARY_PROMPT.format(who=who, text="\n".join(lines)))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[resum] error: {describe_error(exc)}")
+        raise HTTPException(503, "El model no ha respost, torna-ho a provar") from None
+    title, points = _parse_summary(raw)
+    latency = round(time.time() - a, 1)
+    print(f"[resum] {len(lines)} frases, {latency} s: {title!r} {points}")
+    if not points:
+        raise HTTPException(503, "El resum ha sortit buit, torna-ho a provar")
+    return {"title": title, "points": points, "phrases": len(lines), "latency": latency}
+
+
+@app.post("/api/reset-transcript")
+async def reset_transcript() -> dict[str, str]:
+    """Oblida les frases de la sessió (el resum torna a començar)."""
+    _transcript.clear()
+    return {"status": "ok"}
 
 
 @app.post("/api/reset-context")

@@ -200,6 +200,15 @@ class AinaClient:
             "chat_template_kwargs": {"enable_thinking": False},  # mode ràpid
         }, low=True, timeout=settings.context_timeout_s, limit=settings.context_rate)
 
+    async def summarize(self, prompt: str, timeout: float = 25.0) -> str:
+        """Resum de la sessió amb ALIA-40b (una sola crida, prioritat normal)."""
+        return await self._chat({
+            "model": settings.context_model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.2, "max_tokens": 350,
+            "chat_template_kwargs": {"enable_thinking": False},  # mode ràpid
+        }, low=False, timeout=timeout)
+
     async def synthesize(self, text_ca: str, accent: str | None = None, speed: float = 1.0,
                          response_format: str | None = None, low: bool = False) -> bytes:
         """Matxa TTS: text en català -> àudio (el retorna directament, no un JSON)."""
