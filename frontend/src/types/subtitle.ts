@@ -38,6 +38,8 @@ export interface LiveCaptionState {
   startSeconds: number;
   /** Qui parla (si el servidor té DIARIZATION=true) */
   speaker?: number;
+  /** Nom de qui parla, si es va registrar amb nom */
+  speakerName?: string;
 }
 
 export interface HardwareSettings {

@@ -1,5 +1,15 @@
 import { useEffect, useState } from "react";
-import { Camera, Cpu, Languages, Mic, RefreshCw, Users, Volume2, Wifi, X } from "lucide-react";
+import {
+  Camera,
+  Cpu,
+  Languages,
+  Mic,
+  RefreshCw,
+  Users,
+  Volume2,
+  Wifi,
+  X,
+} from "lucide-react";
 import {
   getCameraStreamUrl,
   getHttpBaseUrl,
@@ -104,9 +114,12 @@ function ResetSpeakersButton({ boardHost }: { boardHost: string }) {
   const reset = async () => {
     setState("busy");
     try {
-      const res = await fetch(`${getHttpBaseUrl(boardHost)}/api/reset-speakers`, {
-        method: "POST",
-      });
+      const res = await fetch(
+        `${getHttpBaseUrl(boardHost)}/api/reset-speakers`,
+        {
+          method: "POST",
+        },
+      );
       setState(res.ok ? "ok" : "error");
     } catch {
       setState("error");
@@ -146,7 +159,9 @@ function ResetSpeakersButton({ boardHost }: { boardHost: string }) {
               : "bg-white/[0.05] border-white/10 text-white/90 hover:bg-white/[0.1]"
         }`}
       >
-        <RefreshCw className={`h-3 w-3 ${state === "busy" ? "animate-spin" : ""}`} />
+        <RefreshCw
+          className={`h-3 w-3 ${state === "busy" ? "animate-spin" : ""}`}
+        />
         <span>{label}</span>
       </button>
     </div>
@@ -156,23 +171,30 @@ function ResetSpeakersButton({ boardHost }: { boardHost: string }) {
 /** Registra la veu d'una persona (parla sola uns 6 s) perquè la diarització la reconegui. */
 function EnrollSpeakerButton({ boardHost }: { boardHost: string }) {
   const [busy, setBusy] = useState(false);
+  const [name, setName] = useState("");
   const [message, setMessage] = useState(
-    "Una per una i sense soroll, abans de començar"
+    "Escriu el nom, prem Registrar i parla uns 10 segons",
   );
 
   const enroll = async () => {
     setBusy(true);
     setMessage("Parla tu sol, a prop del micro, uns 10 segons...");
     try {
-      const res = await fetch(`${getHttpBaseUrl(boardHost)}/api/enroll-speaker`, {
-        method: "POST",
-      });
+      const res = await fetch(
+        `${getHttpBaseUrl(boardHost)}/api/enroll-speaker`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: name.trim() || null }),
+        },
+      );
       const body = await res.json();
       setMessage(
         res.ok
-          ? `Fet! Ets la Persona ${body.speaker} (${body.people} en total)`
-          : body.detail ?? "Error, torna-ho a provar"
+          ? `Fet! ${body.name ?? `Ets la Persona ${body.speaker}`} (${body.people} en total)`
+          : (body.detail ?? "Error, torna-ho a provar"),
       );
+      if (res.ok) setName("");
     } catch {
       setMessage("Error, torna-ho a provar");
     }
@@ -180,7 +202,7 @@ function EnrollSpeakerButton({ boardHost }: { boardHost: string }) {
   };
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.02] border border-white/[0.08] p-3">
+    <div className="rounded-xl bg-white/[0.02] border border-white/[0.08] p-3 space-y-2.5">
       <div className="flex items-center gap-2.5 min-w-0">
         <Mic className="h-4 w-4 shrink-0 text-[#A1A1AA]" />
         <div className="min-w-0">
@@ -190,15 +212,32 @@ function EnrollSpeakerButton({ boardHost }: { boardHost: string }) {
           </p>
         </div>
       </div>
-      <button
-        type="button"
-        onClick={enroll}
-        disabled={busy}
-        className="flex shrink-0 items-center gap-1.5 rounded-lg border bg-white/[0.05] border-white/10 px-2.5 py-1.5 text-[11px] font-medium text-white/90 hover:bg-white/[0.1] transition active:scale-95"
-      >
-        <Mic className={`h-3 w-3 ${busy ? "animate-pulse text-red-400" : ""}`} />
-        <span>{busy ? "Escoltant..." : "Registrar"}</span>
-      </button>
+      <div className="flex items-center gap-2">
+        <input
+          type="text"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !busy) enroll();
+          }}
+          maxLength={24}
+          placeholder="Nom (p. ex. Anna)"
+          aria-label="Nom de la persona"
+          disabled={busy}
+          className="min-w-0 flex-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs text-white placeholder:text-[#52525B] outline-none focus:border-white/25"
+        />
+        <button
+          type="button"
+          onClick={enroll}
+          disabled={busy}
+          className="flex shrink-0 items-center gap-1.5 rounded-lg border bg-white/[0.05] border-white/10 px-2.5 py-1.5 text-[11px] font-medium text-white/90 hover:bg-white/[0.1] transition active:scale-95"
+        >
+          <Mic
+            className={`h-3 w-3 ${busy ? "animate-pulse text-red-400" : ""}`}
+          />
+          <span>{busy ? "Escoltant..." : "Registrar"}</span>
+        </button>
+      </div>
     </div>
   );
 }
@@ -342,9 +381,7 @@ export function SettingsModal({
               id="board-host-input"
               type="text"
               value={settings.boardHost}
-              onChange={(e) =>
-                onUpdateSettings({ boardHost: e.target.value })
-              }
+              onChange={(e) => onUpdateSettings({ boardHost: e.target.value })}
               placeholder="127.0.0.1:8000"
               className="w-full rounded-xl bg-[#09090B] border border-white/10 px-3 py-2 font-mono-tech text-xs text-white placeholder-[#71717A] focus:border-white/30 focus:outline-none transition"
             />
@@ -388,7 +425,8 @@ export function SettingsModal({
                 value={settings.resolution}
                 onChange={(e) =>
                   onUpdateSettings({
-                    resolution: e.target.value as HardwareSettings["resolution"],
+                    resolution: e.target
+                      .value as HardwareSettings["resolution"],
                   })
                 }
                 className="w-full rounded-xl bg-[#09090B] border border-white/10 px-3 py-2 font-mono-tech text-xs text-white focus:border-white/30 focus:outline-none"
@@ -414,9 +452,7 @@ export function SettingsModal({
                   <button
                     key={option.value}
                     type="button"
-                    onClick={() =>
-                      onUpdateSettings({ dialect: option.value })
-                    }
+                    onClick={() => onUpdateSettings({ dialect: option.value })}
                     className={`rounded-xl px-3 py-2 text-xs font-medium border transition ${
                       active
                         ? "bg-white/12 border-white/35 text-white"

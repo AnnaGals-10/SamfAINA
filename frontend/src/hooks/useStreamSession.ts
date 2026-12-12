@@ -28,6 +28,8 @@ interface BackendSubtitlePayload {
   start_abs?: number;
   /** 1, 2, 3... qui parla (null si el servidor no fa diarització) */
   speaker?: number | null;
+  /** Nom posat en registrar la veu (null si no en té) */
+  speaker_name?: string | null;
   lang?: string;
   text_ca?: string;
   text_es?: string;
@@ -320,6 +322,7 @@ export function useStreamSession(
           timestamp: clock,
           startSeconds: startSec,
           speaker: msg.speaker ?? undefined,
+          speakerName: msg.speaker_name ?? undefined,
         });
         setAudioPulse(
           Array.from({ length: 7 }, () => 0.35 + Math.random() * 0.65)
@@ -334,7 +337,7 @@ export function useStreamSession(
           endSeconds: endSec,
           textCa: msg.text_ca!,
           textEs: textEs || undefined,
-          speaker: speakerLabel(msg.speaker),
+          speaker: speakerLabel(msg.speaker, msg.speaker_name),
           speakerId: msg.speaker ?? undefined,
           lang: msg.lang,
           createdAtMs: Date.now(),

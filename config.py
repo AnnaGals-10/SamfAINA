@@ -169,8 +169,8 @@ settings = Settings(
     ),
     use_local_whisper=_get_bool("USE_LOCAL_WHISPER", False),
     local_whisper_model=os.getenv("LOCAL_WHISPER_MODEL", "small"),
-    # 8 s: dona temps a que la majoria de frases estiguin traduïdes i doblades
-    video_delay_seconds=float(os.getenv("VIDEO_DELAY_SECONDS", "8.0")),
+    # 12 s: amb Whisper lent (5-10 s) la majoria de frases encara arriben a temps de doblar
+    video_delay_seconds=float(os.getenv("VIDEO_DELAY_SECONDS", "15.0")),
     # Una frase amb menys veu que això és un cop o una tos; més llarga es talla
     audio_chunk_min_seconds=float(os.getenv("AUDIO_CHUNK_MIN_SECONDS", "0.3")),
     # Frases de màx. 5 s: les llargues arribarien tard al vídeo retardat
@@ -206,7 +206,7 @@ settings = Settings(
     vad_hold_ratio=float(os.getenv("VAD_HOLD_RATIO", "0.67")),
     # HLS: si el doblatge arribaria més tard que això respecte als llavis, no sona
     # (el subtítol surt igualment). Un doblatge a destemps trepitja la frase següent.
-    hls_dub_max_late_s=float(os.getenv("HLS_DUB_MAX_LATE_S", "1.0")),
+    hls_dub_max_late_s=float(os.getenv("HLS_DUB_MAX_LATE_S", "2.0")),
     dubbing=_get_bool("DUBBING", True),
     # Reté cada subtítol fins que la frase comença al vídeo retardat
     sync_subtitles=_get_bool("SYNC_SUBTITLES", True),

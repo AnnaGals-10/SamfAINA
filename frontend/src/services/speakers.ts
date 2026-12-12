@@ -6,6 +6,11 @@ export function speakerColor(speaker?: number | null): string | undefined {
   return SPEAKER_COLORS[(speaker - 1) % SPEAKER_COLORS.length];
 }
 
-export function speakerLabel(speaker?: number | null): string | undefined {
-  return speaker ? `Persona ${speaker}` : undefined;
+/** Nom de qui parla: el que es va posar en registrar la veu, o «Persona N». */
+export function speakerLabel(
+  speaker?: number | null,
+  name?: string | null
+): string | undefined {
+  if (!speaker) return undefined;
+  return name?.trim() || `Persona ${speaker}`;
 }

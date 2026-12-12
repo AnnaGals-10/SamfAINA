@@ -299,7 +299,11 @@ export function TranscriptPanel({
         </div>
       </aside>
       {isSummaryOpen && (
-        <SummaryModal boardHost={boardHost} onClose={() => setIsSummaryOpen(false)} />
+        <SummaryModal
+          boardHost={boardHost}
+          entries={history}
+          onClose={() => setIsSummaryOpen(false)}
+        />
       )}
       {isExportModalOpen && (
         <ExportRangesModal

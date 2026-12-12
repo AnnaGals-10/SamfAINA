@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Copy, Sparkles, X } from "lucide-react";
 import { getHttpBaseUrl } from "../services/streamService";
+import type { TranscriptEntry } from "../types/subtitle";
 
 interface SummaryModalProps {
   boardHost: string;
+  /** Frases del Registre: el resum és només d'aquestes */
+  entries: TranscriptEntry[];
   onClose: () => void;
 }
 
@@ -20,18 +23,24 @@ type State =
   | { kind: "done"; result: SummaryResult };
 
 /** Resum en català (títol + punts) del que s'ha dit, fet per ALIA-40b a la placa. */
-export function SummaryModal({ boardHost, onClose }: SummaryModalProps) {
+export function SummaryModal({ boardHost, entries, onClose }: SummaryModalProps) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [copied, setCopied] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // Les frases del moment d'obrir (o de tornar-ho a provar), no cada vegada que n'arriba una
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
 
   useEffect(() => {
     let cancelled = false;
     setState({ kind: "loading" });
     (async () => {
       try {
+        const phrases = entriesRef.current.map((e) => ({ text: e.textCa, speaker: e.speaker ?? null }));
         const res = await fetch(`${getHttpBaseUrl(boardHost)}/api/summary`, {
           method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phrases }),
         });
         const body = await res.json();
         if (cancelled) return;
