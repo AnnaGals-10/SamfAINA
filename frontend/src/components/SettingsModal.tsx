@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Camera, Cpu, RefreshCw, Users, Volume2, Wifi, X } from "lucide-react";
+import { Camera, Cpu, Mic, RefreshCw, Users, Volume2, Wifi, X } from "lucide-react";
 import {
   getCameraStreamUrl,
   getHttpBaseUrl,
@@ -79,6 +79,56 @@ function ResetSpeakersButton({ boardHost }: { boardHost: string }) {
       >
         <RefreshCw className={`h-3 w-3 ${state === "busy" ? "animate-spin" : ""}`} />
         <span>{label}</span>
+      </button>
+    </div>
+  );
+}
+
+/** Registra la veu d'una persona (parla sola uns 6 s) perquè la diarització la reconegui. */
+function EnrollSpeakerButton({ boardHost }: { boardHost: string }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState(
+    "Una per una i sense soroll, abans de començar"
+  );
+
+  const enroll = async () => {
+    setBusy(true);
+    setMessage("Parla tu sol uns 10 segons, sense parar...");
+    try {
+      const res = await fetch(`${getHttpBaseUrl(boardHost)}/api/enroll-speaker`, {
+        method: "POST",
+      });
+      const body = await res.json();
+      setMessage(
+        res.ok
+          ? `Fet! Ets la Persona ${body.speaker} (${body.people} en total)`
+          : body.detail ?? "Error, torna-ho a provar"
+      );
+    } catch {
+      setMessage("Error, torna-ho a provar");
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.02] border border-white/[0.08] p-3">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <Mic className="h-4 w-4 shrink-0 text-[#A1A1AA]" />
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-white">Registrar una veu</p>
+          <p className="text-[11px] text-[#71717A]" role="status">
+            {message}
+          </p>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={enroll}
+        disabled={busy}
+        className="flex shrink-0 items-center gap-1.5 rounded-lg border bg-white/[0.05] border-white/10 px-2.5 py-1.5 text-[11px] font-medium text-white/90 hover:bg-white/[0.1] transition active:scale-95"
+      >
+        <Mic className={`h-3 w-3 ${busy ? "animate-pulse text-red-400" : ""}`} />
+        <span>{busy ? "Escoltant..." : "Registrar"}</span>
       </button>
     </div>
   );
@@ -207,6 +257,7 @@ export function SettingsModal({
           </div>
 
           {/* Reiniciar persones (diarització) */}
+          {!isMock && <EnrollSpeakerButton boardHost={settings.boardHost} />}
           {!isMock && <ResetSpeakersButton boardHost={settings.boardHost} />}
 
           {/* Host / IP del backend */}

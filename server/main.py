@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import qrcode
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -152,7 +152,8 @@ async def on_pipeline_result(r: PipelineResult) -> None:
     if hls_muxer and r.final and r.audio_by_accent.get(settings.hls_accent):
         # HLS: el doblatge va a la pista d'àudio del flux, al seu instant
         mp3 = base64.b64decode(r.audio_by_accent[settings.hls_accent])
-        asyncio.create_task(hls_muxer.add_dub(r.start_ts, mp3, r.phrase_id, r.end_ts))
+        asyncio.create_task(hls_muxer.add_dub(
+            r.start_ts, mp3, r.phrase_id, r.end_ts, r.tail_s))
     if not settings.sync_subtitles:
         await _send(r)
         return
@@ -420,6 +421,21 @@ async def reset_speakers() -> dict[str, str]:
     if pipeline._speakers is not None:
         pipeline._speakers.reset()
     return {"status": "ok"}
+
+
+@app.post("/api/enroll-speaker")
+async def enroll_speaker() -> dict[str, int]:
+    """Registra una veu: la persona ha de parlar sola uns 6 s. Respon quan acaba."""
+    if pipeline._speakers is None:
+        raise HTTPException(409, "La diarització està apagada (DIARIZATION=false)")
+    try:
+        speaker = await pipeline.enroll_speaker()
+    except (TimeoutError, ValueError):
+        raise HTTPException(408, "No s'ha sentit prou veu") from None
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from None
+    print(f"[diar] registrada la persona {speaker}")
+    return {"speaker": speaker, "people": pipeline._speakers.people}
 
 
 @app.post("/api/reset-context")

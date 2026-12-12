@@ -113,7 +113,8 @@ class HlsMuxer:
 
     # ---- doblatge ------------------------------------------------------------
     async def add_dub(self, start_ts: float, mp3: bytes, phrase_id: int = 0,
-                      end_ts: float | None = None) -> None:
+                      end_ts: float | None = None,
+                      tail_s: float = settings.silence_end_ms / 1000) -> None:
         """Col·loca el doblatge d'una frase al seu instant de la pista."""
         if not self._proc or not mp3:
             return
@@ -128,7 +129,7 @@ class HlsMuxer:
         speech_s = None
         if end_ts is not None and settings.hls_fit_duration:
             # La frase inclou el silenci final que fa tancar-la el VAD: no compta
-            speech_s = end_ts - start_ts - settings.silence_end_ms / 1000
+            speech_s = end_ts - start_ts - tail_s
             orig_s = len(pcm) / BYTES_PER_S
             # Si ha d'esperar que acabi el doblatge anterior, té menys temps: que acabi igualment
             # amb la frase (i mai l'alentim si ja arriba tard)

@@ -120,6 +120,8 @@ class Settings:
     diarization_threshold: float
     diarization_max_speakers: int
     diarization_min_seconds: float
+    diarization_split_threshold: float
+    diarization_wait_s: float
     hls_segment_seconds: float
     hls_fit_min: float
     hls_fit_max: float
@@ -200,9 +202,13 @@ settings = Settings(
     asr_upload_ogg=_get_bool("ASR_UPLOAD_OGG", True),
     diarization_model=os.getenv("DIARIZATION_MODEL", str(
         Path(__file__).resolve().parent / "models" / "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx")),
-    diarization_threshold=float(os.getenv("DIARIZATION_THRESHOLD", "0.5")),
+    diarization_threshold=float(os.getenv("DIARIZATION_THRESHOLD", "0.45")),
     diarization_max_speakers=int(os.getenv("DIARIZATION_MAX_SPEAKERS", "4")),
     diarization_min_seconds=float(os.getenv("DIARIZATION_MIN_SECONDS", "1.0")),
+    # Si les dues meitats d'una frase s'assemblen menys que això, són dues persones
+    diarization_split_threshold=float(os.getenv("DIARIZATION_SPLIT_THRESHOLD", "0.35")),
+    # Espera màxima de l'empremta un cop Whisper ha acabat
+    diarization_wait_s=float(os.getenv("DIARIZATION_WAIT_S", "1.5")),
     # Segments més curts = el mòbil va més a prop del directe (menys retard total)
     hls_segment_seconds=float(os.getenv("HLS_SEGMENT_SECONDS", "1.0")),
     hls_fit_min=float(os.getenv("HLS_FIT_MIN", "0.8")),

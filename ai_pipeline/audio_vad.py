@@ -34,6 +34,7 @@ class AudioChunk:
     end_ts: float
     phrase_id: int = 0       # mateix id per als parcials i el final d'una frase
     final: bool = True       # False = foto parcial d'una frase que encara creix
+    tail_s: float = settings.silence_end_ms / 1000   # silenci inclòs al final
 
 
 def pcm_to_wav(pcm: bytes, sample_rate: int) -> bytes:
@@ -44,6 +45,11 @@ def pcm_to_wav(pcm: bytes, sample_rate: int) -> bytes:
         w.setframerate(sample_rate)
         w.writeframes(pcm)
     return out.getvalue()
+
+
+def wav_to_pcm(wav: bytes) -> tuple[bytes, int]:
+    with wave.open(io.BytesIO(wav)) as w:
+        return w.readframes(w.getnframes()), w.getframerate()
 
 
 def rms(pcm: bytes) -> float:
