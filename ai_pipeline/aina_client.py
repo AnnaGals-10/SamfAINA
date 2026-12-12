@@ -66,11 +66,12 @@ class AinaClient:
         await self.close()
 
     # ---- quota ---------------------------------------------------------------
-    def _take(self, low_priority: bool) -> None:
+    def _take(self, low_priority: bool, limit: int | None = None) -> None:
         now = time.time()
         while self._calls and now - self._calls[0] > 60:
             self._calls.popleft()
-        limit = self._cfg.rate_low if low_priority else self._cfg.rate_high
+        if limit is None:
+            limit = self._cfg.rate_low if low_priority else self._cfg.rate_high
         if now < self._blocked_until or len(self._calls) >= limit:
             raise RateLimited(f"{len(self._calls)} peticions l'últim minut")
         self._calls.append(now)
@@ -82,8 +83,8 @@ class AinaClient:
             print(f"[api] 429: pausa de {wait:.0f} s")
 
     async def _post(self, path: str, low: bool = False, timeout: float | None = None,
-                    **kwargs) -> httpx.Response:
-        self._take(low)
+                    limit: int | None = None, **kwargs) -> httpx.Response:
+        self._take(low, limit)
         try:
             r = await self._client.post(path, timeout=timeout or self._cfg.timeout_s, **kwargs)
             r.raise_for_status()
@@ -108,8 +109,9 @@ class AinaClient:
         )
         return (r.json().get("text") or "").strip()
 
-    async def _chat(self, body: dict, low: bool, timeout: float | None = None) -> str:
-        r = await self._post("/chat/completions", low=low, timeout=timeout, json=body)
+    async def _chat(self, body: dict, low: bool, timeout: float | None = None,
+                    limit: int | None = None) -> str:
+        r = await self._post("/chat/completions", low=low, timeout=timeout, limit=limit, json=body)
         return (r.json()["choices"][0]["message"]["content"] or "").strip()
 
     async def translate(self, text: str, source_lang: str = "es", target_lang: str = "ca",
@@ -157,13 +159,15 @@ class AinaClient:
         }, low=low)
 
     async def context_card(self, prompt: str) -> str:
-        """Rètol de context: ALIA-40b, prioritat baixa (mai per davant de subtítols i doblatge)."""
+        """Rètol de context: ALIA-40b. Quota pròpia (CONTEXT_RATE, per defecte 48/min):
+        per sota dels subtítols i el doblatge (54) però per sobre dels parcials (36),
+        que si no se la mengen tota mentre es parla."""
         return await self._chat({
             "model": settings.context_model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.1, "max_tokens": 80,
             "chat_template_kwargs": {"enable_thinking": False},  # mode ràpid
-        }, low=True, timeout=settings.context_timeout_s)
+        }, low=True, timeout=settings.context_timeout_s, limit=settings.context_rate)
 
     async def synthesize(self, text_ca: str, accent: str | None = None, speed: float = 1.0,
                          response_format: str | None = None, low: bool = False) -> bytes:

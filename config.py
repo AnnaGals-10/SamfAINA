@@ -136,6 +136,7 @@ class Settings:
     context_timeout_s: float
     context_exclude: tuple[str, ...]
     context_log: str
+    context_rate: int
 
 
 settings = Settings(
@@ -226,5 +227,6 @@ settings = Settings(
         "espanya,españa,europa,catalunya,barcelona,madrid,frança,alemanya,itàlia,"
         "portugal,estats units,eeuu,món,terra,unió europea,ue,ainahack,aina,samfaina",
     ).split(",") if x.strip()),
+    context_rate=int(os.getenv("CONTEXT_RATE", "48")),
     context_log=os.getenv("CONTEXT_LOG", str(Path(__file__).resolve().parent / "context_cards.log")),
 )
