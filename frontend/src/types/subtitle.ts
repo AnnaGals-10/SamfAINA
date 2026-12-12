@@ -22,6 +22,11 @@ export interface TranscriptEntry {
   createdAtMs: number;
 }
 
+export interface TranscriptTag {
+  number: number;
+  entryId: string;
+}
+
 export interface LiveCaptionState {
   wordsCa: string[];
   activeWordIndex: number;
