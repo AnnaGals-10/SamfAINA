@@ -23,4 +23,4 @@
 - [ ] Gravar el **vídeo de demo de reserva** per si falla la Wi-Fi en directe.
 - [ ] Provar el **Pla B local** (`USE_LOCAL_WHISPER=true`).
 - [ ] Registrar les veus de qui parlarà (Ajustos > Registrar una veu, a prop del micro).
-- [ ] Comprovar `GET /health`: `video_delay_seconds` 12, `hls` i `diarization` a `true`.
+- [ ] Comprovar `GET /health`: `video_delay_seconds` 15, `hls` i `diarization` a `true`.

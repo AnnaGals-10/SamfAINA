@@ -3,7 +3,7 @@
 Subtitulació i doblatge en directe al català d'entrevistes en **castellà o anglès**, executat sobre **Arduino UNO Q** i impulsat pels models del **Projecte AINA** (Whisper, SalamandraTA, Matxa TTS i ALIA-40B).
 
 ## Funcionalitats principals
-- **Subtitulació i doblatge en temps real** des d'una webcam i un micròfon de solapa: vídeo, veu catalana i subtítols sincronitzats al mòbil (HLS, 12 s de retard).
+- **Subtitulació i doblatge en temps real** des d'una webcam i un micròfon de solapa: vídeo, veu catalana i subtítols sincronitzats al mòbil (HLS, 15 s de retard).
 - **Castellà i anglès → català**: Whisper detecta l'idioma de cada frase (si algú parla en català, surt tal qual). Es pot fixar a l'app: *Ajustos > Idioma de qui parla* (Automàtic / Castellà / Anglès).
 - **Qui parla** (`DIARIZATION=true`): empremta de veu a la placa (CAM++, sense API). Cada persona té una veu de Matxa diferent; si dues veus parlen a la mateixa frase, es parteix. Abans de començar es pot **registrar cada veu** (*Ajustos > Registrar una veu*: uns 10 s parlant sol, a prop del micro).
 - **Resum de la conversa**: botó *Resum* al panell *Registre*; ALIA-40B en fa un títol i 3-5 punts en català (`POST /api/summary`).
@@ -55,7 +55,7 @@ Per entendre l'arquitectura i el codi per mòduls, consulteu la [guia explicativ
 4. Arrenca el servidor (a la UNO Q cal `ffmpeg` del sistema per a càmera i micro). A la demo
    el fem córrer dins d'un `tmux` perquè no s'aturi si es talla la connexió:
    ```bash
-   tmux new-session -d -s ainahack "VIDEO_DELAY_SECONDS=12 AINA_RATE_HIGH=100 AINA_RATE_LOW=60 \
+   tmux new-session -d -s ainahack "VIDEO_DELAY_SECONDS=15 AINA_RATE_HIGH=100 AINA_RATE_LOW=60 \
      HLS_ENABLED=true DIARIZATION=true .venv/bin/python -u -m server.main 2>&1 | tee -a server.log"
    # o bé, en primer pla: HLS_ENABLED=true DIARIZATION=true python -m server.main
    ```
