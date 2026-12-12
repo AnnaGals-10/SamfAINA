@@ -312,7 +312,7 @@ export function VideoStage({
                   className="subtitle-shadow text-[10.5px] font-semibold uppercase tracking-wider"
                   style={{ color: speakerColor(liveCaption.speaker) }}
                 >
-                  {speakerLabel(liveCaption.speaker)}
+                  {speakerLabel(liveCaption.speaker, liveCaption.speakerName)}
                 </span>
               )}
 

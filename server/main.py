@@ -91,6 +91,7 @@ class ConnectionManager:
         start_abs: float = 0.0,
         speaker: int | None = None,
         lang: str = "es",
+        speaker_name: str | None = None,
     ) -> None:
         dead: list[WebSocket] = []
         audio_map = audio_by_accent or {}
@@ -110,6 +111,7 @@ class ConnectionManager:
                 "start_abs": start_abs,  # hora real d'inici (per sincronitzar amb el rellotge HLS)
                 "speaker": speaker,      # 1, 2, 3... qui parla (null si DIARIZATION=false)
                 "lang": lang,            # idioma original (text_es): es, en o ca
+                "speaker_name": speaker_name,  # nom posat en registrar la veu (o null)
             }
             try:
                 await ws.send_json(payload)
@@ -133,6 +135,12 @@ _sent_final: set[int] = set()   # frases el final de les quals ja s'ha enviat
 # Frases finals de la sessió (per al resum): (inici, persona, text en català)
 _transcript: deque[tuple[float, int | None, str]] = deque(maxlen=500)
 _sync_stats = {"a_temps": 0, "tard": 0}
+# Noms de les persones registrades (persona -> nom), posats en registrar la veu
+_speaker_names: dict[int, str] = {}
+
+
+def _who(speaker: int | None) -> str:
+    return _speaker_names.get(speaker or 0) or f"Persona {speaker}"
 
 
 async def _send(r: PipelineResult) -> None:
@@ -140,7 +148,8 @@ async def _send(r: PipelineResult) -> None:
         text_ca=r.text_ca, text_es=r.text_es, audio_by_accent=r.audio_by_accent,
         audio_format=r.audio_format, start_ts=round(r.start_ts - STARTED_AT, 2),
         end_ts=round(r.end_ts - STARTED_AT, 2), phrase_id=r.phrase_id, final=r.final,
-        start_abs=round(r.start_ts, 3), speaker=r.speaker, lang=r.lang)
+        start_abs=round(r.start_ts, 3), speaker=r.speaker, lang=r.lang,
+        speaker_name=_speaker_names.get(r.speaker or 0))
 
 
 async def _release_at(r: PipelineResult, when: float) -> None:
@@ -430,12 +439,18 @@ async def reset_speakers() -> dict[str, str]:
     """Oblida les persones reconegudes (p. ex. abans de començar la demo)."""
     if pipeline._speakers is not None:
         pipeline._speakers.reset()
+    _speaker_names.clear()
     return {"status": "ok"}
 
 
+class EnrollRequest(BaseModel):
+    name: str | None = None
+
+
 @app.post("/api/enroll-speaker")
-async def enroll_speaker() -> dict[str, int]:
-    """Registra una veu: la persona ha de parlar sola uns 6 s. Respon quan acaba."""
+async def enroll_speaker(req: EnrollRequest | None = None) -> dict[str, Any]:
+    """Registra una veu: la persona ha de parlar sola uns segons. Respon quan acaba.
+    Amb {"name": "Anna"} els subtítols, el registre i el resum diran «Anna»."""
     if pipeline._speakers is None:
         raise HTTPException(409, "La diarització està apagada (DIARIZATION=false)")
     try:
@@ -444,8 +459,12 @@ async def enroll_speaker() -> dict[str, int]:
         raise HTTPException(408, "No s'ha sentit prou veu") from None
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from None
-    print(f"[diar] registrada la persona {speaker}")
-    return {"speaker": speaker, "people": pipeline._speakers.people}
+    name = " ".join((req.name or "").split())[:24] if req else ""
+    if name:
+        _speaker_names[speaker] = name
+    print(f"[diar] registrada la persona {speaker}" + (f" ({name})" if name else ""))
+    return {"speaker": speaker, "people": pipeline._speakers.people,
+            "name": _speaker_names.get(speaker)}
 
 
 SUMMARY_MIN_PHRASES = 5
@@ -486,7 +505,7 @@ async def summary() -> dict[str, Any]:
     lines: list[str] = []
     size = 0
     for _, speaker, text in reversed(_transcript):
-        line = f"Persona {speaker}: {text}" if speaker else text
+        line = f"{_who(speaker)}: {text}" if speaker else text
         if size + len(line) > SUMMARY_MAX_CHARS:
             break
         lines.append(line)
