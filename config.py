@@ -104,6 +104,8 @@ class Settings:
     partials: bool
     partial_every_ms: int
     stale_seconds: float
+    asr_parallel: int
+    asr_hedge_s: float
     dubbing: bool
     sync_subtitles: bool
     hls_enabled: bool
@@ -181,6 +183,11 @@ settings = Settings(
     partials=_get_bool("PARTIALS", True),
     partial_every_ms=int(os.getenv("PARTIAL_EVERY_MS", "1500")),
     stale_seconds=float(os.getenv("STALE_SECONDS", "15")),
+    # Frases finals en paral·lel (Whisper + traducció): una frase lenta no frena les següents
+    asr_parallel=int(os.getenv("ASR_PARALLEL", "2")),
+    # Si Whisper no respon en aquests segons, s'envia una segona petició igual i es queda
+    # la primera que arriba (0 = mai). Només si queda quota.
+    asr_hedge_s=float(os.getenv("ASR_HEDGE_S", "2.5")),
     dubbing=_get_bool("DUBBING", True),
     # Reté cada subtítol fins que la frase comença al vídeo retardat
     sync_subtitles=_get_bool("SYNC_SUBTITLES", True),
