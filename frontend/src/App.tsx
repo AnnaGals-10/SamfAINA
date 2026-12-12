@@ -9,7 +9,11 @@ import {
   buildPlainTextTranscript,
   buildSrtContent,
 } from "./services/streamService";
-import type { HardwareSettings } from "./types/subtitle";
+import type {
+  HardwareSettings,
+  TranscriptEntry,
+  TranscriptTag,
+} from "./types/subtitle";
 
 export function App() {
   const [settings, setSettings] = useState<HardwareSettings>({
@@ -45,11 +49,28 @@ export function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [copiedRecently, setCopiedRecently] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [transcriptTags, setTranscriptTags] = useState<TranscriptTag[]>([]);
+  const nextTagNumberRef = useRef(1);
 
   const playerShellRef = useRef<HTMLDivElement | null>(null);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(false);
   const [isPseudoFullscreen, setIsPseudoFullscreen] = useState<boolean>(false);
   const isFullscreen = isNativeFullscreen || isPseudoFullscreen;
+
+  useEffect(() => {
+    if (history.length === 0) {
+      setTranscriptTags((current) => (current.length === 0 ? current : []));
+      nextTagNumberRef.current = 1;
+      return;
+    }
+    const historyIds = new Set(history.map((entry) => entry.id));
+    setTranscriptTags((current) => {
+      const currentTags = current.filter((tag) =>
+        historyIds.has(tag.entryId)
+      );
+      return currentTags.length === current.length ? current : currentTags;
+    });
+  }, [history]);
 
   useEffect(() => {
     const syncFullscreen = () => {
@@ -159,6 +180,43 @@ export function App() {
     showToast("Fitxer samfaina-catala.srt exportat");
   }, [history, showToast]);
 
+  const handleAddTag = useCallback(
+    (entryId: string) => {
+      if (transcriptTags.some((tag) => tag.entryId === entryId)) return;
+      const number = nextTagNumberRef.current;
+      nextTagNumberRef.current += 1;
+      setTranscriptTags((current) => [...current, { number, entryId }]);
+      showToast(`Tag ${number} afegit`);
+    },
+    [showToast, transcriptTags]
+  );
+
+  const handleRemoveTag = useCallback(
+    (tagNumber: number) => {
+      setTranscriptTags((current) =>
+        current.filter((tag) => tag.number !== tagNumber)
+      );
+      showToast(`Tag ${tagNumber} eliminat`);
+    },
+    [showToast]
+  );
+
+  const handleExportRanges = useCallback(
+    (entries: TranscriptEntry[]) => {
+      if (entries.length === 0) return;
+      const srtContent = buildSrtContent(entries);
+      const blob = new Blob([srtContent], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "samfaina-fragments.srt";
+      link.click();
+      URL.revokeObjectURL(url);
+      showToast("Fragments samfaina-fragments.srt exportats");
+    },
+    [showToast]
+  );
+
   return (
     <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#050505]">
       {/* Aura superior molt discreta */}
@@ -221,7 +279,11 @@ export function App() {
                 }
                 onCopyTranscript={handleCopyTranscript}
                 onExportSrt={handleExportSrt}
-                onClearHistory={clearHistory}
+                onClearHistory={() => {
+                  clearHistory();
+                  setTranscriptTags([]);
+                  nextTagNumberRef.current = 1;
+                }}
                 onOpenSettings={() => setIsSettingsOpen(true)}
               />
             </div>
@@ -233,7 +295,11 @@ export function App() {
               liveCaption={liveCaption}
               hardwareStatus={hardwareStatus}
               autoScroll={settings.autoScroll}
+              tags={transcriptTags}
               onClose={() => setIsTranscriptOpen(false)}
+              onAddTag={handleAddTag}
+              onRemoveTag={handleRemoveTag}
+              onExportRanges={handleExportRanges}
             />
 
             {/* Toast i Modal dins playerShellRef perquè també siguin visibles en pantalla completa nativa */}

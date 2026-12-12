@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Download, Flag, X } from "lucide-react";
+import { ExportRangesModal } from "./ExportRangesModal";
 import { speakerColor } from "../services/speakers";
 import type {
   HardwareStatus,
   LiveCaptionState,
   TranscriptEntry,
+  TranscriptTag,
 } from "../types/subtitle";
 
 interface TranscriptPanelProps {
@@ -14,7 +16,11 @@ interface TranscriptPanelProps {
   liveCaption: LiveCaptionState;
   hardwareStatus: HardwareStatus;
   autoScroll: boolean;
+  tags: TranscriptTag[];
   onClose: () => void;
+  onAddTag: (entryId: string) => void;
+  onRemoveTag: (tagNumber: number) => void;
+  onExportRanges: (entries: TranscriptEntry[]) => void;
 }
 
 const SCREEN_VISIBLE_MS = 10000;
@@ -28,10 +34,15 @@ export function TranscriptPanel({
   liveCaption,
   hardwareStatus,
   autoScroll,
+  tags,
   onClose,
+  onAddTag,
+  onRemoveTag,
+  onExportRanges,
 }: TranscriptPanelProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [showAllHistory, setShowAllHistory] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const isConnected = hardwareStatus === "connected";
 
@@ -125,14 +136,27 @@ export function TranscriptPanel({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tancar registre"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/[0.05] border border-white/10 text-[#A1A1AA] hover:text-white transition active:scale-95"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setIsExportModalOpen(true)}
+              disabled={tags.length === 0 || history.length === 0}
+              title="Exportar fragments marcats en SRT"
+              aria-label="Exportar fragments marcats en SRT"
+              className="flex h-7 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.05] px-2 text-[10px] font-medium text-white/75 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <Download className="h-3 w-3" />
+              Fragments
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tancar registre"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/[0.05] border border-white/10 text-[#A1A1AA] hover:text-white transition active:scale-95"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
 
         {/* Àrea d'scroll estrictament acotada dins dels marges del panell */}
@@ -164,6 +188,7 @@ export function TranscriptPanel({
                 const ageMs = nowMs - item.createdAtMs;
                 const isFading =
                   !showAllHistory && ageMs >= SCREEN_VISIBLE_MS - SCREEN_FADE_MS;
+                const tag = tags.find((candidate) => candidate.entryId === item.id);
 
                 return (
                   <article
@@ -174,9 +199,33 @@ export function TranscriptPanel({
                         : "bg-white/[0.025] border-white/[0.06]"
                     } ${isFading ? "opacity-0 -translate-y-1" : "opacity-100 translate-y-0"}`}
                   >
-                    <span className="mt-0.5 shrink-0 font-mono-tech text-[10px] text-white/55 tabular-nums">
-                      {item.timestamp}
-                    </span>
+                    <div className="flex shrink-0 flex-col items-center gap-1">
+                      <span className="font-mono-tech text-[10px] text-white/55 tabular-nums">
+                        {item.timestamp}
+                      </span>
+                      {tag ? (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveTag(tag.number)}
+                          aria-label={`Eliminar Tag ${tag.number}`}
+                          title={`Eliminar Tag ${tag.number}`}
+                          className="inline-flex items-center gap-0.5 rounded-md border border-amber-300/25 bg-amber-300/10 px-1 py-0.5 text-[9px] font-semibold text-amber-200"
+                        >
+                          <Flag className="h-2.5 w-2.5 fill-current" />
+                          Tag {tag.number}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onAddTag(item.id)}
+                          aria-label={`Afegir tag al subtítol de ${item.timestamp}`}
+                          title="Marcar aquest subtítol"
+                          className="flex h-5 w-5 items-center justify-center rounded-md border border-white/10 text-white/45 transition hover:border-amber-300/30 hover:text-amber-200"
+                        >
+                          <Flag className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
                     <div className="min-w-0 space-y-0.5">
                       {item.speaker && (
                         <p
@@ -230,6 +279,17 @@ export function TranscriptPanel({
           )}
         </div>
       </aside>
+      {isExportModalOpen && (
+        <ExportRangesModal
+          history={history}
+          tags={tags}
+          onClose={() => setIsExportModalOpen(false)}
+          onExport={(entries) => {
+            onExportRanges(entries);
+            setIsExportModalOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }
