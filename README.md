@@ -26,6 +26,8 @@ SamfAINA/
 └── docs/                 # Bloc 4: Pitch, costos de maquinari i notes de demo
 ```
 
+Per entendre l'arquitectura i el codi per mòduls, consulteu la [guia explicativa del codi](docs/explicacio-codi.md).
+
 ## Posada en marxa ràpida
 
 1. Crea l'entorn virtual i instal·la dependències:
