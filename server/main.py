@@ -467,7 +467,7 @@ async def enroll_speaker(req: EnrollRequest | None = None) -> dict[str, Any]:
             "name": _speaker_names.get(speaker)}
 
 
-SUMMARY_MIN_PHRASES = 5
+SUMMARY_MIN_PHRASES = 3
 SUMMARY_MAX_CHARS = 6000   # les últimes frases que hi caben (ALIA respon en ~3 s)
 SUMMARY_PROMPT = (
     "Aquesta és la transcripció (traduïda al català) d'una conversa en directe{who}.\n"
@@ -497,21 +497,38 @@ def _parse_summary(raw: str) -> tuple[str, list[str]]:
     return title or "Resum de la conversa", points[:6]
 
 
+class SummaryPhrase(BaseModel):
+    text: str
+    speaker: str | None = None
+
+
+class SummaryRequest(BaseModel):
+    # Les frases del Registre del mòbil: el resum és exactament el que s'hi veu
+    # (si s'esborra el Registre, el resum torna a començar). Sense cos: memòria del servidor.
+    phrases: list[SummaryPhrase] | None = None
+
+
 @app.post("/api/summary")
-async def summary() -> dict[str, Any]:
+async def summary(req: SummaryRequest | None = None) -> dict[str, Any]:
     """Resum en català (títol + 3-5 punts) del que s'ha dit, amb ALIA-40b."""
-    if len(_transcript) < SUMMARY_MIN_PHRASES:
-        raise HTTPException(409, "Encara no s'ha dit prou per fer un resum")
+    if req is not None and req.phrases is not None:
+        items = [((p.speaker or "").strip()[:40] or None, " ".join(p.text.split()))
+                 for p in req.phrases[-500:]]
+        items = [(s, t) for s, t in items if t]
+    else:
+        items = [(_who(s) if s else None, t) for _, s, t in _transcript]
+    if len(items) < SUMMARY_MIN_PHRASES:
+        raise HTTPException(409, "Encara no hi ha prou frases al Registre per fer un resum")
     lines: list[str] = []
     size = 0
-    for _, speaker, text in reversed(_transcript):
-        line = f"{_who(speaker)}: {text}" if speaker else text
+    for speaker, text in reversed(items):
+        line = f"{speaker}: {text}" if speaker else text
         if size + len(line) > SUMMARY_MAX_CHARS:
             break
         lines.append(line)
         size += len(line) + 1
     lines.reverse()
-    speakers = {s for _, s, _ in _transcript if s}
+    speakers = {s for s, _ in items if s}
     who = " entre diverses persones" if len(speakers) > 1 else ""
     a = time.time()
     try:

@@ -8,6 +8,7 @@ import { useServerConfig } from "./services/serverConfig";
 import {
   buildPlainTextTranscript,
   buildSrtContent,
+  getHttpBaseUrl,
 } from "./services/streamService";
 import type {
   HardwareSettings,
@@ -284,6 +285,10 @@ export function App() {
                 onExportSrt={handleExportSrt}
                 onClearHistory={() => {
                   clearHistory();
+                  // El resum també torna a començar (memòria de frases de la placa)
+                  fetch(`${getHttpBaseUrl(settings.boardHost)}/api/reset-transcript`, {
+                    method: "POST",
+                  }).catch(() => {});
                   setTranscriptTags([]);
                   nextTagNumberRef.current = 1;
                 }}
