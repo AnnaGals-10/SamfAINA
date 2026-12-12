@@ -29,6 +29,7 @@ if TYPE_CHECKING:  # només es carrega de debò si DIARIZATION=true
     from ai_pipeline.diarization import VoiceSegment
 
 SPLIT_HEADROOM = 10        # peticions lliures/min per partir una frase amb dues veus
+SPLIT_MAX_WAIT_S = 4.0    # espera màxima per transcriure els dos trossos d'una frase partida
 SECOND_VOICE_ID = 500_000  # id del segon tros = id de la frase + això
 MATXA_CHARS_PER_S = 15.8  # velocitat de parla de Matxa a speed=1 (mesurat)
 
@@ -342,9 +343,16 @@ class TranslationPipeline:
                 AudioChunk(pcm_to_wav(pcm[cut:], rate), middle, chunk.end_ts,
                            chunk.phrase_id + SECOND_VOICE_ID, True, tail_s=chunk.tail_s),
             ]
-            texts = await asyncio.gather(*(self._transcribe(p) for p in pieces),
-                                         return_exceptions=True)
-            if all(isinstance(t, str) and t for t in texts):
+            try:
+                # Si Whisper va lent, no fem esperar la frase: surt sencera (sense partir)
+                texts = await asyncio.wait_for(
+                    asyncio.gather(*(self._transcribe(p) for p in pieces),
+                                   return_exceptions=True),
+                    timeout=SPLIT_MAX_WAIT_S)
+            except TimeoutError:
+                print(f"[diar #{chunk.phrase_id}] Whisper lent: no parteixo la frase")
+                texts = []
+            if texts and all(isinstance(t, str) and t for t in texts):
                 out = []
                 for piece, text, seg in zip(pieces, texts, segments):
                     speaker, sim = tracker.assign(seg)
